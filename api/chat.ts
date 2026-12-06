@@ -51,10 +51,7 @@ export default async function handler(req: Request) {
     { role: 'user', parts: [{ text: `${STUDY_INSTRUCTION}${memoryNote}\n\nUser request: ${prompt}` }] },
   ];
 
-  // Route AQ. keys to Vertex AI Express and AIza keys to Google AI Studio
-  const endpoint = apiKey.startsWith('AQ.')
-    ? `https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent?key=${apiKey}`
-    : `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
 
   const response = await fetch(endpoint, {
     method: 'POST',
