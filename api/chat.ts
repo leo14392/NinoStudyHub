@@ -17,14 +17,23 @@ TEACHING STYLE:
 
 type Mode = 'chat' | 'quiz' | 'flashcards';
 
+interface ImagePayload {
+  data: string;
+  mimeType: string;
+}
+
+type GeminiPart =
+  | { text: string }
+  | { inlineData: { data: string; mimeType: string } };
+
 const MODE_INSTRUCTIONS: Record<Mode, string> = {
   chat: `Respond with ONLY valid JSON (no markdown fences) with exactly this shape:
 { "reply": "Nino's tsundere response in markdown (use **bold**, bullets, \`code\` and $math$ where useful)", "isStudyTopic": true }
-Set "isStudyTopic" to true when the user is asking to learn, understand, or be taught a subject or concept. Set it to false for greetings, banter, or short follow-ups.`,
-  quiz: `Using the lesson from the conversation above, respond with ONLY valid JSON (no markdown fences) with exactly this shape:
+Set "isStudyTopic" to true when the user is asking to learn, understand, or be taught a subject or concept (including uploaded study notes, slides, diagrams, or practice problems). Set it to false for greetings, banter, or short follow-ups.`,
+  quiz: `Using the lesson (and any attached study images) from the conversation above, respond with ONLY valid JSON (no markdown fences) with exactly this shape:
 { "quiz": [ { "question": "...", "options": ["...", "...", "...", "..."], "answerIndex": 0, "explanation": "short in-character Nino explanation" } ] }
 Exactly 5 questions, each with exactly 4 options (no letter prefixes). "answerIndex" is the 0-based index of the correct option.`,
-  flashcards: `Using the lesson from the conversation above, respond with ONLY valid JSON (no markdown fences) with exactly this shape:
+  flashcards: `Using the lesson (and any attached study images) from the conversation above, respond with ONLY valid JSON (no markdown fences) with exactly this shape:
 { "flashcards": [ { "front": "...", "back": "..." } ] }
 Exactly 8 concise cards.`,
 };
@@ -32,8 +41,9 @@ Exactly 8 concise cards.`,
 interface Body {
   mode?: Mode;
   prompt: string;
-  history?: { role: string; content: string }[];
+  history?: { role: string; content: string; image?: ImagePayload }[];
   memory?: string;
+  image?: ImagePayload;
 }
 
 export default async function handler(req: Request) {
@@ -42,7 +52,7 @@ export default async function handler(req: Request) {
   }
 
   const body = (await req.json()) as Body;
-  const { prompt, history = [], memory } = body;
+  const { prompt, history = [], memory, image } = body;
   const mode: Mode = body.mode && body.mode in MODE_INSTRUCTIONS ? body.mode : 'chat';
   const apiKey = process.env.GEMINI_API_KEY?.trim();
 
@@ -51,12 +61,31 @@ export default async function handler(req: Request) {
   }
 
   const memoryNote = memory?.trim() ? `\n\nThings to remember about the user:\n${memory.trim()}` : '';
-  const contents = [
-    ...history.map((m) => ({
+
+  const historyContents = history.map((m) => {
+    const parts: GeminiPart[] = [];
+    if (m.image?.data && m.image?.mimeType) {
+      parts.push({ inlineData: { data: m.image.data, mimeType: m.image.mimeType } });
+    }
+    parts.push({ text: m.content });
+    return {
       role: m.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: m.content }],
-    })),
-    { role: 'user', parts: [{ text: `${MODE_INSTRUCTIONS[mode]}${memoryNote}\n\nUser request: ${prompt}` }] },
+      parts,
+    };
+  });
+
+  const finalParts: GeminiPart[] = [];
+  if (image?.data && image?.mimeType) {
+    finalParts.push({ inlineData: { data: image.data, mimeType: image.mimeType } });
+  }
+  const userRequest = prompt?.trim() || (image ? "Explain what's in this image." : '');
+  finalParts.push({
+    text: `${MODE_INSTRUCTIONS[mode]}${memoryNote}\n\nUser request: ${userRequest}`,
+  });
+
+  const contents = [
+    ...historyContents,
+    { role: 'user', parts: finalParts },
   ];
 
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`;
@@ -87,7 +116,7 @@ export default async function handler(req: Request) {
   }
 
   try {
-    const cleaned = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+    const cleaned = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```\$/, '');
     return Response.json(JSON.parse(cleaned));
   } catch {
     if (mode === 'chat') return Response.json({ reply: text, isStudyTopic: false });

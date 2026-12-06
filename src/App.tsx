@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { FormEvent } from 'react';
+import type { ChangeEvent, ClipboardEvent, FormEvent, MouseEvent } from 'react';
+import { flushSync } from 'react-dom';
 import ReactMarkdown from 'react-markdown';
+import remarkMath from 'remark-math';
+import rehypeKatex from 'rehype-katex';
 import {
   BookmarkPlus, Brain, ChevronDown, Moon, NotebookText, PanelLeftClose, PanelLeftOpen,
   Paperclip, Plus, Search, Send, Sun, Trash2, Volume2, VolumeX, X,
 } from 'lucide-react';
-import type { ChatSession, Message, StudyNote } from './types/study';
+import type { ChatSession, ImageAttachment, Message, StudyNote } from './types/study';
 import { askNino, generateFlashcards, generateQuiz } from './lib/api';
 import { isNinoMuted, playNinoVoice, setNinoMuted } from './utils/ninoAudio';
+import { compressImage } from './utils/compressImage';
 import NinoAvatar from './components/NinoAvatar';
 import QuizCard from './components/QuizCard';
 import FlashcardCard from './components/FlashcardCard';
@@ -28,7 +32,11 @@ function useLocalStorage<T>(key: string, initial: T) {
     }
   });
   useEffect(() => {
-    localStorage.setItem(key, JSON.stringify(value));
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+    } catch {
+      // Ignore storage quota errors when many images are cached
+    }
   }, [key, value]);
   return [value, setValue] as const;
 }
@@ -45,6 +53,7 @@ export default function App() {
   const [query, setQuery] = useState('');
   const [searching, setSearching] = useState(false);
   const [input, setInput] = useState('');
+  const [attachedImage, setAttachedImage] = useState<ImageAttachment | null>(null);
   const [busy, setBusy] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
@@ -52,10 +61,54 @@ export default function App() {
   const [generating, setGenerating] = useState<Record<string, 'quiz' | 'flashcards'>>({});
   const [genErrors, setGenErrors] = useState<Record<string, string>>({});
   const endRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const toggleMute = () => {
     setNinoMuted(!muted);
     setMuted(!muted);
+  };
+
+  const toggleTheme = (e: MouseEvent<HTMLButtonElement>) => {
+    const next = !dark;
+    const doc = document as Document & {
+      startViewTransition?: (cb: () => void) => { ready: Promise<void> };
+    };
+
+    if (!doc.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      document.documentElement.classList.add('theme-fade');
+      setDark(next);
+      window.setTimeout(() => document.documentElement.classList.remove('theme-fade'), 320);
+      return;
+    }
+
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + rect.height / 2;
+    const endRadius = Math.hypot(
+      Math.max(x, window.innerWidth - x),
+      Math.max(y, window.innerHeight - y),
+    );
+
+    const transition = doc.startViewTransition(() => {
+      document.documentElement.classList.toggle('dark', next);
+      flushSync(() => setDark(next));
+    });
+
+    void transition.ready.then(() => {
+      document.documentElement.animate(
+        {
+          clipPath: [
+            `circle(0px at ${x}px ${y}px)`,
+            `circle(${endRadius}px at ${x}px ${y}px)`,
+          ],
+        },
+        {
+          duration: 450,
+          easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+          pseudoElement: '::view-transition-new(root)',
+        },
+      );
+    });
   };
 
   useEffect(() => {
@@ -75,22 +128,68 @@ export default function App() {
 
   const newChat = () => {
     setActiveId(null);
+    setAttachedImage(null);
     setPanel('chats');
     setDrawerOpen(false);
+  };
+
+  const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const compressed = await compressImage(file, 1024, 0.78);
+      setAttachedImage(compressed);
+    } catch {
+      // Ignore invalid image files
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handlePaste = async (e: ClipboardEvent<HTMLInputElement>) => {
+    const imageItem = Array.from(e.clipboardData.items).find((item) =>
+      item.type.startsWith('image/'),
+    );
+    const file = imageItem?.getAsFile();
+    if (!file) return;
+    e.preventDefault();
+    try {
+      const compressed = await compressImage(file, 1024, 0.78);
+      setAttachedImage(compressed);
+    } catch {
+      // Ignore invalid clipboard image
+    }
   };
 
   const send = async (e: FormEvent) => {
     e.preventDefault();
     const text = input.trim();
-    if (!text || busy) return;
+    const currentImage = attachedImage;
+    if ((!text && !currentImage) || busy) return;
+
     setInput('');
+    setAttachedImage(null);
+
     const now = Date.now();
-    const userMsg: Message = { id: uid(), role: 'user', content: text, createdAt: now };
+    const displayContent = text || "Explain what's in this image.";
+    const userMsg: Message = {
+      id: uid(),
+      role: 'user',
+      content: displayContent,
+      ...(currentImage ? { image: currentImage } : {}),
+      createdAt: now,
+    };
     const history = active?.messages ?? [];
     let chatId = activeId;
     if (!chatId) {
       chatId = uid();
-      const session: ChatSession = { id: chatId, title: text.slice(0, 40), messages: [userMsg], createdAt: now, updatedAt: now };
+      const session: ChatSession = {
+        id: chatId,
+        title: (text || 'Image study').slice(0, 40),
+        messages: [userMsg],
+        createdAt: now,
+        updatedAt: now,
+      };
       setChats((cs) => [session, ...cs]);
       setActiveId(chatId);
     } else {
@@ -100,7 +199,12 @@ export default function App() {
     setBusy(true);
     let reply: Message;
     try {
-      const { reply: content, isStudyTopic } = await askNino(text, history, memory);
+      const { reply: content, isStudyTopic } = await askNino(
+        displayContent,
+        history,
+        memory,
+        currentImage ?? undefined,
+      );
       reply = { id: uid(), role: 'nino', content, createdAt: Date.now(), isStudyTopic };
       if (isStudyTopic) playNinoVoice('intro');
     } catch (err) {
@@ -237,7 +341,7 @@ export default function App() {
                   </button>
                 </summary>
                 <div className="mt-2 space-y-2 text-xs [&_ol]:list-decimal [&_ol]:pl-5 [&_ul]:list-disc [&_ul]:pl-5">
-                  <ReactMarkdown>{n.content}</ReactMarkdown>
+                  <ReactMarkdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]}>{n.content}</ReactMarkdown>
                 </div>
               </details>
             ))
@@ -259,28 +363,67 @@ export default function App() {
   );
 
   const inputBar = (
-    <form
-      onSubmit={(e) => void send(e)}
-      className="flex items-center gap-2 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 pl-4 pr-2 py-2 shadow-sm focus-within:border-pink-400"
-    >
-      <button type="button" aria-label="Attach file" disabled title="Attachments coming soon" className="text-slate-400">
-        <Paperclip size={18} />
-      </button>
-      <input
-        value={input}
-        onChange={(e) => setInput(e.target.value)}
-        placeholder="Ask anything"
-        className="flex-1 min-w-0 bg-transparent text-base outline-none"
-      />
-      <button
-        type="submit"
-        aria-label="Send"
-        disabled={busy || !input.trim()}
-        className="rounded-full bg-pink-500 p-2 text-white disabled:opacity-40"
+    <div className="space-y-2">
+      {attachedImage && (
+        <div className="inline-flex items-center gap-2.5 rounded-2xl border border-pink-200 dark:border-pink-500/30 bg-pink-50/80 dark:bg-pink-500/10 p-1.5 pr-3">
+          <img
+            src={attachedImage.previewUrl ?? `data:${attachedImage.mimeType};base64,${attachedImage.data}`}
+            alt="Attachment preview"
+            className="h-12 w-12 rounded-xl object-cover border border-pink-200/70 dark:border-pink-500/20"
+          />
+          <div className="text-xs">
+            <p className="font-medium text-slate-800 dark:text-slate-200">Image attached</p>
+            <p className="text-slate-500 dark:text-slate-400">Ready to analyze</p>
+          </div>
+          <button
+            type="button"
+            aria-label="Remove image"
+            onClick={() => setAttachedImage(null)}
+            className="ml-1 rounded-full p-1 text-slate-500 hover:bg-pink-200/60 dark:hover:bg-pink-500/20 hover:text-pink-600 transition-colors"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
+      <form
+        onSubmit={(e) => void send(e)}
+        className="flex items-center gap-2 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 pl-4 pr-2 py-2 shadow-sm focus-within:border-pink-400"
       >
-        <Send size={16} />
-      </button>
-    </form>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          onChange={(e) => void handleFileChange(e)}
+          className="hidden"
+        />
+        <button
+          type="button"
+          aria-label="Attach image"
+          title="Upload or paste an image"
+          disabled={busy}
+          onClick={() => fileInputRef.current?.click()}
+          className="text-slate-400 hover:text-pink-500 disabled:opacity-40 transition-colors"
+        >
+          <Paperclip size={18} />
+        </button>
+        <input
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          onPaste={(e) => void handlePaste(e)}
+          placeholder={attachedImage ? 'Ask about this image...' : 'Ask anything or paste an image'}
+          className="flex-1 min-w-0 bg-transparent text-base outline-none"
+        />
+        <button
+          type="submit"
+          aria-label="Send"
+          disabled={busy || (!input.trim() && !attachedImage)}
+          className="rounded-full bg-pink-500 p-2 text-white disabled:opacity-40"
+        >
+          <Send size={16} />
+        </button>
+      </form>
+    </div>
   );
 
   const messages = active?.messages ?? [];
@@ -336,7 +479,14 @@ export default function App() {
                 {messages.map((m) => {
                   if (m.role === 'user') {
                     return (
-                      <div key={m.id} className="flex justify-end">
+                      <div key={m.id} className="flex flex-col items-end gap-2">
+                        {m.image && (
+                          <img
+                            src={m.image.previewUrl ?? `data:${m.image.mimeType};base64,${m.image.data}`}
+                            alt="Uploaded study material"
+                            className="max-h-60 max-w-[75%] rounded-2xl border border-slate-200 dark:border-slate-700 object-contain shadow-sm"
+                          />
+                        )}
                         <p className="max-w-[85%] rounded-2xl bg-pink-500 text-white px-4 py-2 text-sm whitespace-pre-wrap break-words">{m.content}</p>
                       </div>
                     );
@@ -347,7 +497,7 @@ export default function App() {
                       <NinoAvatar size="sm" onClick={() => playNinoVoice('hmph')} />
                       <div className="min-w-0 flex-1 space-y-4">
                         <div className="text-sm leading-relaxed break-words space-y-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_ul]:list-disc [&_ul]:pl-5 [&_blockquote]:border-l-2 [&_blockquote]:border-purple-400 [&_blockquote]:pl-3 [&_code]:bg-slate-100 dark:[&_code]:bg-slate-800 [&_code]:px-1 [&_code]:rounded [&_pre]:overflow-x-auto [&_pre]:bg-slate-100 dark:[&_pre]:bg-slate-800 [&_pre]:p-2 [&_pre]:rounded">
-                          <ReactMarkdown>{m.content}</ReactMarkdown>
+                          <ReactMarkdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]}>{m.content}</ReactMarkdown>
                         </div>
                         <button
                           onClick={() => saveNote(m)}
@@ -407,10 +557,23 @@ export default function App() {
 
       <button
         aria-label="Toggle theme"
-        onClick={() => setDark((d) => !d)}
-        className="fixed bottom-4 right-4 z-30 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-2.5 shadow-md hover:text-pink-500"
+        onClick={toggleTheme}
+        className="fixed bottom-4 right-4 z-30 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-2.5 shadow-md hover:border-pink-400 hover:text-pink-500 active:scale-90 transition-all duration-300"
       >
-        {dark ? <Sun size={18} /> : <Moon size={18} />}
+        <div className="relative h-[18px] w-[18px]">
+          <Sun
+            size={18}
+            className={`absolute inset-0 transition-all duration-300 ${
+              dark ? 'rotate-0 scale-100 opacity-100 text-amber-400' : '-rotate-90 scale-0 opacity-0'
+            }`}
+          />
+          <Moon
+            size={18}
+            className={`absolute inset-0 transition-all duration-300 ${
+              dark ? 'rotate-90 scale-0 opacity-0' : 'rotate-0 scale-100 opacity-100'
+            }`}
+          />
+        </div>
       </button>
 
       <SubtitleOverlay />

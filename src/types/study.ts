@@ -1,5 +1,11 @@
 export type Expression = 'idle' | 'thinking' | 'explaining' | 'proud';
 
+export interface ImageAttachment {
+  data: string;
+  mimeType: string;
+  previewUrl?: string;
+}
+
 export interface QuizQuestion {
   question: string;
   options: string[];
@@ -16,6 +22,7 @@ export interface Message {
   id: string;
   role: 'user' | 'nino';
   content: string;
+  image?: ImageAttachment;
   createdAt: number;
   isStudyTopic?: boolean;
   quiz?: QuizQuestion[];
