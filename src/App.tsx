@@ -343,7 +343,7 @@ export default function App() {
     } finally {
       sendingRef.current = false;
     }
-    updateChat(targetId, (c) => ({ ...c, messages: [...c.messages, reply], updatedAt: Date.now() }));
+    updateChat(targetId, (c) => ({ ...c, messages: [...c.messages, reply], updatedAt: now }));
     setBusy(false);
   };
 
@@ -631,45 +631,45 @@ export default function App() {
       >
         {resolvedBg && (
           <div
-            className="pointer-events-none absolute inset-0 bg-rose-50/75 dark:bg-slate-950/75 transition-opacity duration-200"
-            style={{ opacity: Math.max(0.2, 1 - bgOpacity) }}
+            className="pointer-events-none absolute inset-0 bg-rose-50 dark:bg-slate-950 transition-opacity duration-200"
+            style={{ opacity: Math.max(0.15, Math.min(0.9, 1 - bgOpacity)) }}
           />
         )}
 
-        <header className="relative z-20 flex items-center gap-2 px-4 py-2 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/85 dark:bg-slate-950/85">
+        <header className="relative z-20 flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/85 dark:bg-slate-950/85">
           <button
             type="button"
             aria-label="Open sidebar"
             onClick={() => { setDrawerOpen(true); setCollapsed(false); }}
-            className={`rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-pink-500 transition-colors ${collapsed ? '' : 'md:hidden'}`}
+            className={`shrink-0 rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-pink-500 transition-colors ${collapsed ? '' : 'md:hidden'}`}
           >
             <PanelLeftOpen size={18} />
           </button>
           <button
             type="button"
             onClick={() => playNinoVoice('hmph')}
-            className="inline-flex items-center gap-1.5 rounded-full bg-purple-100/90 dark:bg-purple-500/20 text-purple-700 dark:text-purple-300 px-3 py-1 text-xs font-medium hover:bg-purple-200/80 dark:hover:bg-purple-500/30 transition-colors"
+            className="shrink-0 inline-flex items-center gap-1 rounded-full bg-purple-100/90 dark:bg-purple-500/20 text-purple-700 dark:text-purple-300 px-2.5 sm:px-3 py-1 text-xs font-medium hover:bg-purple-200/80 dark:hover:bg-purple-500/30 transition-colors"
           >
             <Sparkles size={13} />
-            Nino
+            <span>Nino</span>
           </button>
 
-          <div className="ml-auto flex items-center gap-1.5">
+          <div className="ml-auto flex items-center gap-0.5 sm:gap-1.5 shrink-0">
             <PomodoroTimer />
 
-            <div ref={bgMenuRef} className="relative">
+            <div ref={bgMenuRef} className="relative shrink-0">
               <button
                 type="button"
                 aria-label="Customize wallpaper"
                 title="Customize Nino wallpaper"
                 onClick={() => setBgMenuOpen((o) => !o)}
-                className={`rounded-full p-2 transition-colors ${
+                className={`rounded-full p-1.5 sm:p-2 transition-colors ${
                   bgImage
                     ? 'text-pink-500 bg-pink-50/80 dark:bg-pink-500/15 hover:bg-pink-100 dark:hover:bg-pink-500/25'
                     : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-pink-500'
                 }`}
               >
-                <ImageIcon className="w-5 h-5" />
+                <ImageIcon className="w-4 h-4 sm:w-5 sm:h-5" />
               </button>
 
               {bgMenuOpen && (
@@ -763,17 +763,17 @@ export default function App() {
               aria-label={muted ? 'Unmute Nino' : 'Mute Nino'}
               aria-pressed={muted}
               onClick={toggleMute}
-              className="rounded-full p-2 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-pink-500 transition-colors"
+              className="shrink-0 rounded-full p-1.5 sm:p-2 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-pink-500 transition-colors"
             >
-              {muted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
+              {muted ? <VolumeX className="w-4 h-4 sm:w-5 sm:h-5" /> : <Volume2 className="w-4 h-4 sm:w-5 sm:h-5" />}
             </button>
             <button
               type="button"
               aria-label="Toggle theme"
               onClick={toggleTheme}
-              className="rounded-full p-2 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-pink-500 active:scale-90 transition-all duration-300"
+              className="shrink-0 rounded-full p-1.5 sm:p-2 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-pink-500 active:scale-90 transition-all duration-300"
             >
-              <div className="relative h-5 w-5">
+              <div className="relative h-4 w-4 sm:h-5 sm:w-5">
                 <Sun
                   className={`w-full h-full absolute inset-0 transition-all duration-300 ${
                     dark ? 'rotate-0 scale-100 opacity-100 text-amber-400' : '-rotate-90 scale-0 opacity-0'
