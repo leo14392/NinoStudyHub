@@ -36,7 +36,7 @@ export default async function handler(req: Request) {
   }
 
   const { prompt, history = [], memory } = (await req.json()) as Body;
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
 
   if (!apiKey) {
     return Response.json({ error: 'Missing GEMINI_API_KEY' }, { status: 500 });
@@ -51,25 +51,34 @@ export default async function handler(req: Request) {
     { role: 'user', parts: [{ text: `${STUDY_INSTRUCTION}${memoryNote}\n\nUser request: ${prompt}` }] },
   ];
 
-  const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: NINO_SYSTEM_PROMPT }] },
-        contents,
-        generationConfig: { responseMimeType: 'application/json' },
-      }),
-    },
-  );
+  // Route AQ. keys to Vertex AI Express and AIza keys to Google AI Studio
+  const endpoint = apiKey.startsWith('AQ.')
+    ? `https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent?key=${apiKey}`
+    : `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
+
+  const response = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: NINO_SYSTEM_PROMPT }] },
+      contents,
+      generationConfig: { responseMimeType: 'application/json' },
+    }),
+  });
 
   const data = (await response.json()) as {
     candidates?: { content?: { parts?: { text?: string }[] } }[];
+    error?: { message?: string };
   };
+
+  if (!response.ok) {
+    const apiError = data.error?.message ?? `HTTP ${response.status}`;
+    return Response.json({ error: apiError }, { status: response.status });
+  }
+
   const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
   if (!text) {
-    return Response.json({ error: 'Tch, something went wrong. Try again.' }, { status: 502 });
+    return Response.json({ error: 'Empty response from Gemini.' }, { status: 502 });
   }
 
   try {
