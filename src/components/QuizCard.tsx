@@ -1,10 +1,10 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Check, X } from 'lucide-react';
 import type { QuizQuestion } from '../types/study';
 
 const LETTERS = ['A', 'B', 'C', 'D'];
 
-export default function QuizCard({ questions }: { questions: QuizQuestion[] }) {
+export default function QuizCard({ questions, onAnswer, onFinish }: { questions: QuizQuestion[]; onAnswer?: (correct: boolean) => void; onFinish?: (score: number, total: number) => void }) {
   const [index, setIndex] = useState(0);
   const [answers, setAnswers] = useState<(number | null)[]>(() => questions.map(() => null));
   const q = questions[index];
@@ -12,6 +12,12 @@ export default function QuizCard({ questions }: { questions: QuizQuestion[] }) {
   const chosen = answers[index];
   const score = answers.filter((a, i) => a === questions[i].answerIndex).length;
   const finished = answers.every((a) => a !== null);
+
+  useEffect(() => {
+    if (finished && onFinish) {
+      onFinish(score, questions.length);
+    }
+  }, [finished, score, questions.length, onFinish]);
 
   return (
     <section className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-4 space-y-3">
@@ -32,7 +38,10 @@ export default function QuizCard({ questions }: { questions: QuizQuestion[] }) {
             <button
               key={oi}
               disabled={chosen !== null}
-              onClick={() => setAnswers((a) => a.map((v, i) => (i === index ? oi : v)))}
+              onClick={() => {
+                setAnswers((a) => a.map((v, i) => (i === index ? oi : v)));
+                onAnswer?.(oi === q.answerIndex);
+              }}
               className={`w-full flex items-center gap-3 rounded-xl border px-3 py-2 text-left text-sm transition ${style}`}
             >
               <span className="w-6 h-6 shrink-0 rounded-full bg-slate-100 dark:bg-slate-800 text-xs font-semibold flex items-center justify-center">

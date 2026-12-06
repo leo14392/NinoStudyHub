@@ -2,31 +2,62 @@ import { useState } from 'react';
 import type { Expression } from '../types/study';
 
 const FALLBACK: Record<Expression, string> = {
-  idle: 'from-pink-500 to-purple-400',
-  thinking: 'from-purple-400 to-slate-400',
-  explaining: 'from-pink-500 to-rose-400',
+  idle: 'from-rose-500 to-pink-400',
+  thinking: 'from-pink-400 to-slate-400',
+  explaining: 'from-rose-500 to-pink-400',
   proud: 'from-pink-400 to-amber-300',
 };
 
-export default function NinoAvatar({ expression, className = '' }: { expression: Expression; className?: string }) {
-  const [failed, setFailed] = useState<Expression[]>([]);
-  if (failed.includes(expression)) {
+type AvatarSize = 'xs' | 'sm' | 'md' | 'lg';
+
+const sizeClasses: Record<AvatarSize, string> = {
+  xs: 'w-5 h-5 text-xs',
+  sm: 'w-8 h-8 text-sm',
+  md: 'w-10 h-10 text-base',
+  lg: 'w-28 h-28 text-4xl',
+};
+
+interface NinoAvatarProps {
+  expression?: Expression;
+  size?: AvatarSize;
+  isSpeaking?: boolean;
+  onClick?: () => void;
+  className?: string;
+}
+
+export default function NinoAvatar({
+  expression = 'idle',
+  size = 'md',
+  isSpeaking = false,
+  onClick,
+  className = '',
+}: NinoAvatarProps) {
+  const [failed, setFailed] = useState(false);
+  const baseClasses = `${sizeClasses[size]} rounded-full border-2 border-rose-300 object-cover object-top ${className}`;
+  const speakingClasses = isSpeaking ? 'ring-2 ring-rose-400 animate-pulse' : '';
+  const clickableClasses = onClick ? 'cursor-pointer hover:border-rose-400 transition-colors' : '';
+
+  if (failed) {
     return (
       <div
         role="img"
         aria-label={`Nino (${expression})`}
-        className={`bg-gradient-to-br ${FALLBACK[expression]} flex items-center justify-center font-bold text-white ${className}`}
+        onClick={onClick}
+        className={`${baseClasses} ${speakingClasses} ${clickableClasses} bg-gradient-to-br ${FALLBACK[expression]} flex items-center justify-center font-bold text-white shrink-0`}
       >
         N
       </div>
     );
   }
+
   return (
     <img
-      src={`/assets/${expression}.png`}
+      src="/images/Gotoubun Nino.jpg"
       alt={`Nino (${expression})`}
-      onError={() => setFailed((f) => [...f, expression])}
-      className={`object-cover ${className}`}
+      onClick={onClick}
+      onError={() => setFailed(true)}
+      className={`${baseClasses} ${speakingClasses} ${clickableClasses} shadow-sm shrink-0`}
     />
   );
 }
+

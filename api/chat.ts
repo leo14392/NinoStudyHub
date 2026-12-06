@@ -15,16 +15,22 @@ TEACHING STYLE:
 - End explanations with a quick challenge or check-in (e.g., "Got it? Try explaining it back to me - and don't guess.").
 `;
 
-const STUDY_INSTRUCTION = `Respond with ONLY valid JSON (no markdown fences) with exactly this shape:
-{
-  "reply": "Nino's tsundere explanation in markdown (use **bold**, bullets, \`code\` and $math$ where useful)",
-  "slides": [ { "title": "Slide heading", "visualType": "flow" | "list" | "compare" | "formula", "points": ["short point", "..."], "narration": "What Nino says aloud for this slide, in character", "expression": "idle" | "thinking" | "explaining" | "proud" } ],
-  "quiz": [ { "question": "...", "options": ["A text", "B text", "C text", "D text"], "answerIndex": 0, "explanation": "In-character Nino explanation" } ],
-  "flashcards": [ { "front": "...", "back": "..." } ]
-}
-Requirements: 4-6 slides, exactly 5 quiz questions each with exactly 4 options, exactly 8 flashcards. Options must not include letter prefixes.`;
+type Mode = 'chat' | 'quiz' | 'flashcards';
+
+const MODE_INSTRUCTIONS: Record<Mode, string> = {
+  chat: `Respond with ONLY valid JSON (no markdown fences) with exactly this shape:
+{ "reply": "Nino's tsundere response in markdown (use **bold**, bullets, \`code\` and $math$ where useful)", "isStudyTopic": true }
+Set "isStudyTopic" to true when the user is asking to learn, understand, or be taught a subject or concept. Set it to false for greetings, banter, or short follow-ups.`,
+  quiz: `Using the lesson from the conversation above, respond with ONLY valid JSON (no markdown fences) with exactly this shape:
+{ "quiz": [ { "question": "...", "options": ["...", "...", "...", "..."], "answerIndex": 0, "explanation": "short in-character Nino explanation" } ] }
+Exactly 5 questions, each with exactly 4 options (no letter prefixes). "answerIndex" is the 0-based index of the correct option.`,
+  flashcards: `Using the lesson from the conversation above, respond with ONLY valid JSON (no markdown fences) with exactly this shape:
+{ "flashcards": [ { "front": "...", "back": "..." } ] }
+Exactly 8 concise cards.`,
+};
 
 interface Body {
+  mode?: Mode;
   prompt: string;
   history?: { role: string; content: string }[];
   memory?: string;
@@ -35,7 +41,9 @@ export default async function handler(req: Request) {
     return new Response('Method not allowed', { status: 405 });
   }
 
-  const { prompt, history = [], memory } = (await req.json()) as Body;
+  const body = (await req.json()) as Body;
+  const { prompt, history = [], memory } = body;
+  const mode: Mode = body.mode && body.mode in MODE_INSTRUCTIONS ? body.mode : 'chat';
   const apiKey = process.env.GEMINI_API_KEY?.trim();
 
   if (!apiKey) {
@@ -48,7 +56,7 @@ export default async function handler(req: Request) {
       role: m.role === 'assistant' ? 'model' : 'user',
       parts: [{ text: m.content }],
     })),
-    { role: 'user', parts: [{ text: `${STUDY_INSTRUCTION}${memoryNote}\n\nUser request: ${prompt}` }] },
+    { role: 'user', parts: [{ text: `${MODE_INSTRUCTIONS[mode]}${memoryNote}\n\nUser request: ${prompt}` }] },
   ];
 
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`;
@@ -82,6 +90,7 @@ export default async function handler(req: Request) {
     const cleaned = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
     return Response.json(JSON.parse(cleaned));
   } catch {
-    return Response.json({ reply: text, slides: [], quiz: [], flashcards: [] });
+    if (mode === 'chat') return Response.json({ reply: text, isStudyTopic: false });
+    return Response.json({ error: 'Nino returned something unreadable. Try again.' }, { status: 502 });
   }
 }

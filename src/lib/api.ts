@@ -1,27 +1,36 @@
-import type { Message, StudyPack } from '../types/study';
+import type { Flashcard, Message, QuizQuestion } from '../types/study';
+
+async function post(body: object): Promise<Record<string, unknown>> {
+  const res = await fetch('/api/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data?.error ?? `Request failed (${res.status})`);
+  return data;
+}
+
+const toHistory = (messages: Message[]) =>
+  messages.map((m) => ({ role: m.role === 'nino' ? 'assistant' : 'user', content: m.content }));
 
 export async function askNino(
   prompt: string,
   history: Message[],
   memory: string,
-): Promise<{ reply: string; study: StudyPack }> {
-  const res = await fetch('/api/chat', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      prompt,
-      memory,
-      history: history.map((m) => ({ role: m.role === 'nino' ? 'assistant' : 'user', content: m.content })),
-    }),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data?.error ?? `Request failed (${res.status})`);
-  return {
-    reply: String(data.reply ?? ''),
-    study: {
-      slides: Array.isArray(data.slides) ? data.slides : [],
-      quiz: Array.isArray(data.quiz) ? data.quiz : [],
-      flashcards: Array.isArray(data.flashcards) ? data.flashcards : [],
-    },
-  };
+): Promise<{ reply: string; isStudyTopic: boolean }> {
+  const data = await post({ mode: 'chat', prompt, memory, history: toHistory(history) });
+  return { reply: String(data.reply ?? ''), isStudyTopic: data.isStudyTopic === true };
+}
+
+export async function generateQuiz(lesson: Message[]): Promise<QuizQuestion[]> {
+  const data = await post({ mode: 'quiz', prompt: 'Make the quiz now.', history: toHistory(lesson) });
+  if (!Array.isArray(data.quiz) || data.quiz.length === 0) throw new Error('No quiz came back.');
+  return data.quiz as QuizQuestion[];
+}
+
+export async function generateFlashcards(lesson: Message[]): Promise<Flashcard[]> {
+  const data = await post({ mode: 'flashcards', prompt: 'Make the flashcards now.', history: toHistory(lesson) });
+  if (!Array.isArray(data.flashcards) || data.flashcards.length === 0) throw new Error('No flashcards came back.');
+  return data.flashcards as Flashcard[];
 }

@@ -1,15 +1,5 @@
 export type Expression = 'idle' | 'thinking' | 'explaining' | 'proud';
 
-export type VisualType = 'flow' | 'list' | 'compare' | 'formula';
-
-export interface Slide {
-  title: string;
-  visualType: VisualType;
-  points: string[];
-  narration: string;
-  expression: Expression;
-}
-
 export interface QuizQuestion {
   question: string;
   options: string[];
@@ -22,18 +12,14 @@ export interface Flashcard {
   back: string;
 }
 
-export interface StudyPack {
-  slides: Slide[];
-  quiz: QuizQuestion[];
-  flashcards: Flashcard[];
-}
-
 export interface Message {
   id: string;
   role: 'user' | 'nino';
   content: string;
   createdAt: number;
-  study?: StudyPack;
+  isStudyTopic?: boolean;
+  quiz?: QuizQuestion[];
+  flashcards?: Flashcard[];
 }
 
 export interface ChatSession {

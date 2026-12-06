@@ -3,14 +3,16 @@ import type { FormEvent } from 'react';
 import ReactMarkdown from 'react-markdown';
 import {
   BookmarkPlus, Brain, ChevronDown, Moon, NotebookText, PanelLeftClose, PanelLeftOpen,
-  Paperclip, Plus, Search, Send, Sun, Trash2, X,
+  Paperclip, Plus, Search, Send, Sun, Trash2, Volume2, VolumeX, X,
 } from 'lucide-react';
 import type { ChatSession, Message, StudyNote } from './types/study';
-import { askNino } from './lib/api';
+import { askNino, generateFlashcards, generateQuiz } from './lib/api';
+import { isNinoMuted, playNinoVoice, setNinoMuted } from './utils/ninoAudio';
 import NinoAvatar from './components/NinoAvatar';
-import ExplainerCard from './components/ExplainerCard';
 import QuizCard from './components/QuizCard';
 import FlashcardCard from './components/FlashcardCard';
+import ThinkingBubble from './components/ThinkingBubble';
+import SubtitleOverlay from './components/SubtitleOverlay';
 
 type Panel = 'chats' | 'notes' | 'memory';
 
@@ -46,7 +48,15 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
+  const [muted, setMuted] = useState(isNinoMuted);
+  const [generating, setGenerating] = useState<Record<string, 'quiz' | 'flashcards'>>({});
+  const [genErrors, setGenErrors] = useState<Record<string, string>>({});
   const endRef = useRef<HTMLDivElement>(null);
+
+  const toggleMute = () => {
+    setNinoMuted(!muted);
+    setMuted(!muted);
+  };
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark);
@@ -90,14 +100,36 @@ export default function App() {
     setBusy(true);
     let reply: Message;
     try {
-      const { reply: content, study } = await askNino(text, history, memory);
-      reply = { id: uid(), role: 'nino', content, createdAt: Date.now(), study };
+      const { reply: content, isStudyTopic } = await askNino(text, history, memory);
+      reply = { id: uid(), role: 'nino', content, createdAt: Date.now(), isStudyTopic };
+      if (isStudyTopic) playNinoVoice('intro');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'unknown error';
       reply = { id: uid(), role: 'nino', content: `Tch, I couldn't reach my notes: ${msg}. Try again.`, createdAt: Date.now() };
     }
     updateChat(targetId, (c) => ({ ...c, messages: [...c.messages, reply], updatedAt: Date.now() }));
     setBusy(false);
+  };
+
+  const generate = async (kind: 'quiz' | 'flashcards', messageId: string) => {
+    if (!active || generating[messageId]) return;
+    const chatId = active.id;
+    const upTo = active.messages.findIndex((m) => m.id === messageId);
+    const lesson = active.messages.slice(0, upTo + 1);
+    setGenerating((g) => ({ ...g, [messageId]: kind }));
+    setGenErrors((e) => ({ ...e, [messageId]: '' }));
+    if (kind === 'quiz') playNinoVoice('quiz');
+    try {
+      const patch = kind === 'quiz' ? { quiz: await generateQuiz(lesson) } : { flashcards: await generateFlashcards(lesson) };
+      updateChat(chatId, (c) => ({ ...c, messages: c.messages.map((m) => (m.id === messageId ? { ...m, ...patch } : m)) }));
+    } catch (err) {
+      setGenErrors((e) => ({ ...e, [messageId]: err instanceof Error ? err.message : 'Something went wrong.' }));
+    } finally {
+      setGenerating((g) => {
+        const { [messageId]: _done, ...rest } = g;
+        return rest;
+      });
+    }
   };
 
   const saveNote = (m: Message) => {
@@ -132,7 +164,7 @@ export default function App() {
   const sidebar = (
     <div className="flex flex-col h-full min-h-0 p-3 gap-1">
       <div className="flex items-center gap-2 mb-2">
-        <NinoAvatar expression="idle" className="w-9 h-9 rounded-full" />
+        <NinoAvatar size="sm" onClick={() => playNinoVoice('hmph')} />
         <span className="font-semibold">Nino</span>
         <button
           aria-label="Collapse sidebar"
@@ -275,14 +307,25 @@ export default function App() {
           >
             <PanelLeftOpen size={20} />
           </button>
-          <span className="flex items-center gap-1 rounded-full bg-purple-100 dark:bg-purple-500/20 text-purple-700 dark:text-purple-300 px-3 py-1 text-sm font-medium">
+          <button
+            onClick={() => playNinoVoice('hmph')}
+            className="flex items-center gap-1 rounded-full bg-purple-100 dark:bg-purple-500/20 text-purple-700 dark:text-purple-300 px-3 py-1 text-sm font-medium hover:bg-purple-200 dark:hover:bg-purple-500/30 transition-colors"
+          >
             Nino <ChevronDown size={14} />
-          </span>
+          </button>
+          <button
+            aria-label={muted ? 'Unmute Nino' : 'Mute Nino'}
+            aria-pressed={muted}
+            onClick={toggleMute}
+            className="ml-auto text-slate-500 hover:text-pink-500"
+          >
+            {muted ? <VolumeX size={20} /> : <Volume2 size={20} />}
+          </button>
         </header>
 
         {messages.length === 0 && !busy ? (
           <div className="flex-1 flex flex-col items-center justify-center gap-5 px-4">
-            <NinoAvatar expression="idle" className="w-28 h-28 rounded-full ring-4 ring-pink-200 text-4xl" />
+            <NinoAvatar size="lg" onClick={() => playNinoVoice('hmph')} />
             <h1 className="text-xl sm:text-2xl font-semibold text-center">What do you want to learn? Don't make me wait.</h1>
             <div className="w-full max-w-2xl">{inputBar}</div>
           </div>
@@ -290,7 +333,7 @@ export default function App() {
           <>
             <div className="flex-1 overflow-y-auto">
               <div className="mx-auto max-w-3xl px-4 py-6 space-y-6">
-                {messages.map((m, i) => {
+                {messages.map((m) => {
                   if (m.role === 'user') {
                     return (
                       <div key={m.id} className="flex justify-end">
@@ -299,10 +342,9 @@ export default function App() {
                     );
                   }
                   const saved = notes.some((n) => n.id === `note-${m.id}`);
-                  const topic = messages[i - 1]?.content ?? 'notes';
                   return (
                     <div key={m.id} className="flex gap-3">
-                      <NinoAvatar expression="idle" className="w-8 h-8 rounded-full shrink-0 text-sm" />
+                      <NinoAvatar size="sm" onClick={() => playNinoVoice('hmph')} />
                       <div className="min-w-0 flex-1 space-y-4">
                         <div className="text-sm leading-relaxed break-words space-y-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_ul]:list-disc [&_ul]:pl-5 [&_blockquote]:border-l-2 [&_blockquote]:border-purple-400 [&_blockquote]:pl-3 [&_code]:bg-slate-100 dark:[&_code]:bg-slate-800 [&_code]:px-1 [&_code]:rounded [&_pre]:overflow-x-auto [&_pre]:bg-slate-100 dark:[&_pre]:bg-slate-800 [&_pre]:p-2 [&_pre]:rounded">
                           <ReactMarkdown>{m.content}</ReactMarkdown>
@@ -314,19 +356,47 @@ export default function App() {
                         >
                           <BookmarkPlus size={14} /> {saved ? 'Saved' : 'Save as Note'}
                         </button>
-                        {m.study && m.study.slides.length > 0 && <ExplainerCard slides={m.study.slides} topic={topic} />}
-                        {m.study && m.study.quiz.length > 0 && <QuizCard questions={m.study.quiz} />}
-                        {m.study && m.study.flashcards.length > 0 && <FlashcardCard cards={m.study.flashcards} />}
+                        {m.isStudyTopic && (!m.quiz || !m.flashcards) && (
+                          <div className="flex flex-wrap gap-2">
+                            {!m.quiz && (
+                              <button
+                                onClick={() => void generate('quiz', m.id)}
+                                disabled={!!generating[m.id]}
+                                className="rounded-full border border-pink-300 px-4 py-1.5 text-sm text-pink-600 hover:bg-pink-50 dark:hover:bg-pink-500/10 disabled:opacity-50"
+                              >
+                                {generating[m.id] === 'quiz' ? 'Writing quiz...' : 'Create quiz'}
+                              </button>
+                            )}
+                            {!m.flashcards && (
+                              <button
+                                onClick={() => void generate('flashcards', m.id)}
+                                disabled={!!generating[m.id]}
+                                className="rounded-full border border-purple-300 px-4 py-1.5 text-sm text-purple-600 hover:bg-purple-50 dark:hover:bg-purple-500/10 disabled:opacity-50"
+                              >
+                                {generating[m.id] === 'flashcards' ? 'Making cards...' : 'Create flashcards'}
+                              </button>
+                            )}
+                          </div>
+                        )}
+                        {genErrors[m.id] && <p className="text-sm text-red-500">Tch, that failed: {genErrors[m.id]}</p>}
+                        {m.quiz && m.quiz.length > 0 && (
+                          <QuizCard 
+                            questions={m.quiz} 
+                            onAnswer={(ok) => playNinoVoice(ok ? 'correct' : 'wrong')} 
+                            onFinish={(score, total) => {
+                              const percentage = (score / total) * 100;
+                              if (percentage >= 80) {
+                                playNinoVoice('praise');
+                              }
+                            }}
+                          />
+                        )}
+                        {m.flashcards && m.flashcards.length > 0 && <FlashcardCard cards={m.flashcards} />}
                       </div>
                     </div>
                   );
                 })}
-                {busy && (
-                  <div className="flex gap-3 items-center">
-                    <NinoAvatar expression="thinking" className="w-8 h-8 rounded-full shrink-0 text-sm" />
-                    <p className="text-sm text-purple-500 animate-pulse">Hold on, I'm putting this together...</p>
-                  </div>
-                )}
+                {busy && <ThinkingBubble />}
                 <div ref={endRef} />
               </div>
             </div>
@@ -342,6 +412,8 @@ export default function App() {
       >
         {dark ? <Sun size={18} /> : <Moon size={18} />}
       </button>
+
+      <SubtitleOverlay />
     </div>
   );
 }
