@@ -5,7 +5,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import {
-  BookmarkPlus, Brain, Moon, NotebookText, PanelLeftClose, PanelLeftOpen,
+  BookmarkPlus, Brain, Check, Image as ImageIcon, Moon, NotebookText, PanelLeftClose, PanelLeftOpen,
   Paperclip, Plus, Search, Send, Sparkles, Sun, Trash2, Volume2, VolumeX, X,
 } from 'lucide-react';
 import type { ChatSession, ImageAttachment, Message, StudyNote } from './types/study';
@@ -14,12 +14,77 @@ import { isNinoMuted, playNinoVoice, setNinoMuted } from './utils/ninoAudio';
 import { compressImage } from './utils/compressImage';
 import NinoAvatar from './components/NinoAvatar';
 import QuizCard from './components/QuizCard';
+import type { MissedQuestion } from './components/QuizCard';
 import FlashcardCard from './components/FlashcardCard';
 import ThinkingBubble from './components/ThinkingBubble';
 import SubtitleOverlay from './components/SubtitleOverlay';
 import PomodoroTimer from './components/PomodoroTimer';
 
 type Panel = 'chats' | 'notes' | 'memory';
+
+interface WallpaperPreset {
+  id: string;
+  label: string;
+  file?: string;
+  fallback: string;
+}
+
+const WALLPAPER_PRESETS: WallpaperPreset[] = [
+  {
+    id: 'preset:ribbon',
+    label: 'Nino Ribbon',
+    file: '/wallpapers/nino-1.png',
+    fallback:
+      'radial-gradient(circle at 82% 20%, rgba(244, 114, 182, 0.55), transparent 48%), radial-gradient(circle at 18% 82%, rgba(232, 121, 249, 0.4), transparent 52%), linear-gradient(135deg, #fce7f3 0%, #fae8ff 50%, #fbcfe8 100%)',
+  },
+  {
+    id: 'preset:butterfly',
+    label: 'Butterfly Dusk',
+    file: '/wallpapers/nino-2.jpg',
+    fallback:
+      'radial-gradient(circle at 75% 25%, rgba(192, 132, 252, 0.55), transparent 50%), radial-gradient(circle at 25% 75%, rgba(244, 63, 94, 0.42), transparent 50%), linear-gradient(135deg, #f3e8ff 0%, #fce7f3 55%, #e9d5ff 100%)',
+  },
+  {
+    id: 'preset:sakura',
+    label: 'Tsundere Bloom',
+    file: '/wallpapers/nino-3.jpg',
+    fallback:
+      'radial-gradient(circle at 20% 25%, rgba(251, 113, 133, 0.5), transparent 48%), radial-gradient(circle at 80% 78%, rgba(251, 191, 36, 0.35), transparent 52%), linear-gradient(135deg, #ffe4e6 0%, #fdf2f8 50%, #fef3c7 100%)',
+  },
+];
+
+function resolveWallpaper(bg: string | null): string | undefined {
+  if (!bg) return undefined;
+  const preset = WALLPAPER_PRESETS.find((p) => p.id === bg);
+  if (preset) {
+    return preset.file ? `url("${preset.file}"), ${preset.fallback}` : preset.fallback;
+  }
+  return `url("${bg}")`;
+}
+
+function normalizeMath(md: string): string {
+  let out = md.replace(/\$\s+(\S)/g, '$$$1').replace(/(\S)\s+\$/g, '$1$$');
+  out = out.replace(/(\$(?:[^$\n]+)\$)/g, (seg) => seg.replace(/\s*->\s*/g, ' \\to '));
+  out = out.replace(
+    /(^|[^\n$])(\\(?:int|sum|prod|lim|frac|sqrt|left|begin)\b[^\n$]+?)\$\$/g,
+    (_, prefix, expr) => `${prefix}$$${expr.trim()}$$`,
+  );
+  out = out.replace(
+    /(^|[\s:(])(\\(?:frac|lim|int|sum|sqrt|Delta|theta|alpha|beta|pi|infty|cdot|times|le|ge|neq|approx)\b[^$\n]+?)\$/g,
+    (_, prefix, expr) => `${prefix}$${expr.trim()}$`,
+  );
+  return out
+    .split('\n')
+    .map((line) => {
+      const withoutDisplay = line.replace(/\$\$/g, '');
+      const singleCount = (withoutDisplay.match(/\$/g) || []).length;
+      if (singleCount % 2 === 1) {
+        return line.replace(/(?<!\$)\$(?!\$)/g, '\\$');
+      }
+      return line;
+    })
+    .join('\n');
+}
 
 const uid = () => crypto.randomUUID();
 
@@ -44,11 +109,34 @@ function useLocalStorage<T>(key: string, initial: T) {
 
 const isToday = (ts: number) => new Date(ts).toDateString() === new Date().toDateString();
 
+function parseStudyAction(text: string): { kind: 'quiz' | 'flashcards'; count: number } | null {
+  const hasAction =
+    /\b(?:make|create|generate|give|write|do|want|need|can you|could you|quiz me|test me)\b/i.test(text);
+  if (!hasAction) return null;
+
+  const numMatch = text.match(/\b(\d{1,2})\b/);
+  const count = numMatch ? Math.min(25, Math.max(3, Number(numMatch[1]))) : 10;
+
+  if (/\bflash\s*cards?\b/i.test(text)) {
+    return { kind: 'flashcards', count };
+  }
+  if (
+    /(?:\bquiz\b|\btest me\b|\bquiz me\b|\bmake it \d+\s*(?:questions?|items?)\b|\b\d+\s*[- ]?(?:question|item)\s*(?:quiz|test)\b)/i.test(
+      text,
+    )
+  ) {
+    return { kind: 'quiz', count };
+  }
+  return null;
+}
+
 export default function App() {
   const [chats, setChats] = useLocalStorage<ChatSession[]>('chats', []);
   const [notes, setNotes] = useLocalStorage<StudyNote[]>('notes', []);
   const [memory, setMemory] = useLocalStorage<string>('memory', '');
   const [dark, setDark] = useLocalStorage<boolean>('dark', false);
+  const [bgImage, setBgImage] = useLocalStorage<string | null>('bgImage', null);
+  const [bgOpacity, setBgOpacity] = useLocalStorage<number>('bgOpacity', 0.35);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [panel, setPanel] = useState<Panel>('chats');
   const [query, setQuery] = useState('');
@@ -59,10 +147,24 @@ export default function App() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [muted, setMuted] = useState(isNinoMuted);
+  const [bgMenuOpen, setBgMenuOpen] = useState(false);
   const [generating, setGenerating] = useState<Record<string, 'quiz' | 'flashcards'>>({});
   const [genErrors, setGenErrors] = useState<Record<string, string>>({});
   const endRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const bgMenuRef = useRef<HTMLDivElement>(null);
+  const sendingRef = useRef(false);
+
+  useEffect(() => {
+    if (!bgMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (bgMenuRef.current && !bgMenuRef.current.contains(e.target as Node)) {
+        setBgMenuOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => window.removeEventListener('pointerdown', onPointerDown);
+  }, [bgMenuOpen]);
 
   const toggleMute = () => {
     setNinoMuted(!muted);
@@ -162,14 +264,16 @@ export default function App() {
     }
   };
 
-  const send = async (e: FormEvent) => {
-    e.preventDefault();
-    const text = input.trim();
-    const currentImage = attachedImage;
-    if ((!text && !currentImage) || busy) return;
+  const submitMessage = async (rawText: string, image?: ImageAttachment | null, clearComposer = false) => {
+    if (sendingRef.current) return;
+    const text = rawText.trim();
+    if ((!text && !image) || busy) return;
 
-    setInput('');
-    setAttachedImage(null);
+    sendingRef.current = true;
+    if (clearComposer) {
+      setInput('');
+      setAttachedImage(null);
+    }
 
     const now = Date.now();
     const displayContent = text || "Explain what's in this image.";
@@ -177,7 +281,7 @@ export default function App() {
       id: uid(),
       role: 'user',
       content: displayContent,
-      ...(currentImage ? { image: currentImage } : {}),
+      ...(image ? { image } : {}),
       createdAt: now,
     };
     const history = active?.messages ?? [];
@@ -191,7 +295,10 @@ export default function App() {
         createdAt: now,
         updatedAt: now,
       };
-      setChats((cs) => [session, ...cs]);
+      setChats((cs) => {
+        const deduped = cs.filter((item) => item.id !== chatId);
+        return [session, ...deduped];
+      });
       setActiveId(chatId);
     } else {
       updateChat(chatId, (c) => ({ ...c, messages: [...c.messages, userMsg], updatedAt: now }));
@@ -200,20 +307,69 @@ export default function App() {
     setBusy(true);
     let reply: Message;
     try {
-      const { reply: content, isStudyTopic } = await askNino(
-        displayContent,
-        history,
-        memory,
-        currentImage ?? undefined,
-      );
-      reply = { id: uid(), role: 'nino', content, createdAt: Date.now(), isStudyTopic };
-      if (isStudyTopic) playNinoVoice('intro');
+      const studyAction = !image ? parseStudyAction(displayContent) : null;
+      if (studyAction?.kind === 'quiz') {
+        playNinoVoice('quiz');
+        const questions = await generateQuiz([...history, userMsg], studyAction.count);
+        reply = {
+          id: uid(),
+          role: 'nino',
+          content: `Tch, fine—here's your ${questions.length}-question quiz. Pay attention and don't make careless mistakes!`,
+          createdAt: Date.now(),
+          quiz: questions,
+        };
+      } else if (studyAction?.kind === 'flashcards') {
+        const cards = await generateFlashcards([...history, userMsg], studyAction.count);
+        reply = {
+          id: uid(),
+          role: 'nino',
+          content: `Here—I put together ${cards.length} flashcards for you. Memorize them properly!`,
+          createdAt: Date.now(),
+          flashcards: cards,
+        };
+      } else {
+        const { reply: content, isStudyTopic } = await askNino(
+          displayContent,
+          history,
+          memory,
+          image ?? undefined,
+        );
+        reply = { id: uid(), role: 'nino', content, createdAt: Date.now(), isStudyTopic };
+        if (isStudyTopic) playNinoVoice('intro');
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'unknown error';
       reply = { id: uid(), role: 'nino', content: `Tch, I couldn't reach my notes: ${msg}. Try again.`, createdAt: Date.now() };
+    } finally {
+      sendingRef.current = false;
     }
     updateChat(targetId, (c) => ({ ...c, messages: [...c.messages, reply], updatedAt: Date.now() }));
     setBusy(false);
+  };
+
+  const send = (e: FormEvent) => {
+    e.preventDefault();
+    void submitMessage(input, attachedImage, true);
+  };
+
+  const handleQuizFinish = (score: number, total: number, missed: MissedQuestion[]) => {
+    const percentage = Math.round((score / total) * 100);
+    if (percentage >= 80) {
+      playNinoVoice('praise');
+    }
+    if (missed.length > 0) {
+      const summary = missed
+        .map(
+          (item, i) =>
+            `${i + 1}. **${item.question}**\n   - My answer: ${item.userAnswer}\n   - Correct answer: ${item.correctAnswer}`,
+        )
+        .join('\n');
+      void submitMessage(
+        `I finished the quiz and scored ${score}/${total} (${percentage}%). Review the questions I missed and explain why my answers were wrong:\n\n${summary}`,
+      );
+    } else {
+      void submitMessage(`I finished the quiz and got ${score}/${total} (100%)!`);
+    }
   };
 
   const generate = async (kind: 'quiz' | 'flashcards', messageId: string) => {
@@ -257,53 +413,57 @@ export default function App() {
 
   const navBtn = (p: Panel, label: string, Icon: typeof Plus) => (
     <button
+      type="button"
       onClick={() => { setPanel(p); setSearching(false); }}
-      className={`flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-left transition-colors ${
+      className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-left transition-colors ${
         panel === p && !searching
           ? 'bg-pink-50 text-pink-600 font-medium dark:bg-pink-500/15 dark:text-pink-300'
           : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800'
       }`}
     >
-      <Icon size={16} /> {label}
+      <Icon size={17} /> {label}
     </button>
   );
 
   const sidebar = (
-    <div className="flex flex-col h-full min-h-0 p-3 gap-1">
-      <div className="flex items-center gap-2.5 px-1.5 py-1 mb-2">
+    <div className="flex flex-col h-full min-h-0 p-3 gap-0.5">
+      <div className="flex items-center gap-2 px-1.5 py-1 mb-1">
         <NinoAvatar size="sm" onClick={() => playNinoVoice('hmph')} />
         <div className="leading-tight">
           <span className="font-semibold text-sm block">Nino</span>
-          <span className="text-[11px] text-slate-400">Study Tutor</span>
+          <span className="text-xs text-slate-400">Study Tutor</span>
         </div>
         <button
+          type="button"
           aria-label="Collapse sidebar"
           onClick={() => (drawerOpen ? setDrawerOpen(false) : setCollapsed(true))}
           className="ml-auto rounded-lg p-1.5 text-slate-500 hover:bg-slate-200/60 dark:hover:bg-slate-800 hover:text-pink-500 transition-colors"
         >
-          {drawerOpen ? <X size={18} /> : <PanelLeftClose size={18} />}
+          {drawerOpen ? <X size={17} /> : <PanelLeftClose size={17} />}
         </button>
       </div>
       <button
+        type="button"
         onClick={newChat}
-        className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-slate-700 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors"
+        className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-slate-700 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors"
       >
-        <Plus size={16} /> New chat
+        <Plus size={17} /> New chat
       </button>
       <button
+        type="button"
         onClick={() => { setSearching(true); setPanel('chats'); }}
-        className={`flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-left transition-colors ${
+        className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-left transition-colors ${
           searching
             ? 'bg-pink-50 text-pink-600 font-medium dark:bg-pink-500/15 dark:text-pink-300'
             : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800'
         }`}
       >
-        <Search size={16} /> Search chats
+        <Search size={17} /> Search chats
       </button>
       {navBtn('notes', 'Notes', NotebookText)}
       {navBtn('memory', 'Memory', Brain)}
 
-      <div className="flex-1 overflow-y-auto mt-2 space-y-2">
+      <div className="flex-1 overflow-y-auto mt-2 space-y-1.5">
         {panel === 'chats' && (
           <>
             {searching && (
@@ -315,7 +475,7 @@ export default function App() {
                 className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-sm outline-none focus:border-pink-400"
               />
             )}
-            {groups.length === 0 && <p className="px-3 py-2 text-xs text-slate-400">No chats yet.</p>}
+            {groups.length === 0 && <p className="px-3 py-1 text-xs text-slate-400">No chats yet.</p>}
             {groups.map((g) => (
               <div key={g.label}>
                 <p className="px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">{g.label}</p>
@@ -323,12 +483,13 @@ export default function App() {
                   <div
                     key={c.id}
                     onClick={() => { setActiveId(c.id); setDrawerOpen(false); }}
-                    className={`group flex items-center gap-2 rounded-lg px-3 py-2 text-sm cursor-pointer transition-colors ${
-                      c.id === activeId ? 'bg-pink-50 text-pink-600 dark:bg-pink-500/15 dark:text-pink-300' : 'hover:bg-slate-200/60 dark:hover:bg-slate-800'
+                    className={`group flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm cursor-pointer transition-colors ${
+                      c.id === activeId ? 'bg-pink-50 text-pink-600 font-medium dark:bg-pink-500/15 dark:text-pink-300' : 'hover:bg-slate-200/60 dark:hover:bg-slate-800'
                     }`}
                   >
                     <span className="truncate flex-1">{c.title}</span>
                     <button
+                      type="button"
                       aria-label="Delete chat"
                       onClick={(e) => { e.stopPropagation(); deleteChat(c.id); }}
                       className="text-slate-400 hover:text-pink-500 md:opacity-0 group-hover:opacity-100 transition-opacity"
@@ -343,18 +504,23 @@ export default function App() {
         )}
         {panel === 'notes' && (
           notes.length === 0 ? (
-            <p className="px-3 py-2 text-xs text-slate-400">No notes yet. Use "Save as Note" on a reply.</p>
+            <p className="px-3 py-1 text-xs text-slate-400">No notes yet. Use "Save as Note" on a reply.</p>
           ) : (
             notes.map((n) => (
-              <details key={n.id} className="rounded-lg border border-slate-200 dark:border-slate-700 p-2 text-sm">
+              <details key={n.id} className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-900/80 p-2 text-sm">
                 <summary className="flex items-center gap-2 cursor-pointer">
                   <span className="truncate flex-1">{n.title}</span>
-                  <button aria-label="Delete note" onClick={() => setNotes((ns) => ns.filter((x) => x.id !== n.id))} className="text-slate-400 hover:text-pink-500">
+                  <button
+                    type="button"
+                    aria-label="Delete note"
+                    onClick={() => setNotes((ns) => ns.filter((x) => x.id !== n.id))}
+                    className="text-slate-400 hover:text-pink-500"
+                  >
                     <Trash2 size={14} />
                   </button>
                 </summary>
-                <div className="mt-2 space-y-2 text-xs [&_ol]:list-decimal [&_ol]:pl-5 [&_ul]:list-disc [&_ul]:pl-5">
-                  <ReactMarkdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]}>{n.content}</ReactMarkdown>
+                <div className="mt-2 space-y-1.5 text-xs leading-relaxed [&_ol]:list-decimal [&_ol]:pl-4 [&_ul]:list-disc [&_ul]:pl-4">
+                  <ReactMarkdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]}>{normalizeMath(n.content)}</ReactMarkdown>
                 </div>
               </details>
             ))
@@ -368,7 +534,7 @@ export default function App() {
               onChange={(e) => setMemory(e.target.value)}
               rows={8}
               placeholder="e.g., BSIT student, reviewing databases and calculus..."
-              className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-2.5 text-sm outline-none focus:border-pink-400"
+              className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900/90 p-2.5 text-sm outline-none focus:border-pink-400"
             />
           </div>
         )}
@@ -379,11 +545,11 @@ export default function App() {
   const inputBar = (
     <div className="space-y-2">
       {attachedImage && (
-        <div className="inline-flex items-center gap-2.5 rounded-2xl border border-pink-200 dark:border-pink-500/30 bg-pink-50/80 dark:bg-pink-500/10 p-1.5 pr-3">
+        <div className="inline-flex items-center gap-2 rounded-xl border border-pink-200 dark:border-pink-500/30 bg-pink-50/90 dark:bg-pink-500/15 backdrop-blur-sm p-1.5 pr-2.5">
           <img
             src={attachedImage.previewUrl ?? `data:${attachedImage.mimeType};base64,${attachedImage.data}`}
             alt="Attachment preview"
-            className="h-12 w-12 rounded-xl object-cover border border-pink-200/70 dark:border-pink-500/20"
+            className="h-10 w-10 rounded-lg object-cover border border-pink-200/70 dark:border-pink-500/20"
           />
           <div className="text-xs">
             <p className="font-medium text-slate-800 dark:text-slate-200">Image attached</p>
@@ -395,14 +561,14 @@ export default function App() {
             onClick={() => setAttachedImage(null)}
             className="ml-1 rounded-full p-1 text-slate-500 hover:bg-pink-200/60 dark:hover:bg-pink-500/20 hover:text-pink-600 transition-colors"
           >
-            <X size={14} />
+            <X size={13} />
           </button>
         </div>
       )}
 
       <form
-        onSubmit={(e) => void send(e)}
-        className="flex items-center gap-2.5 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 pl-4 pr-2 py-2 shadow-sm hover:border-slate-300 dark:hover:border-slate-600 focus-within:border-pink-400 transition-colors"
+        onSubmit={send}
+        className="flex items-center gap-2 rounded-full border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md pl-4 pr-2 py-2 shadow-sm hover:border-slate-300 dark:hover:border-slate-600 focus-within:border-pink-400 transition-colors"
       >
         <input
           ref={fileInputRef}
@@ -426,7 +592,7 @@ export default function App() {
           onChange={(e) => setInput(e.target.value)}
           onPaste={(e) => void handlePaste(e)}
           placeholder={attachedImage ? 'Ask about this image...' : 'Ask anything or paste an image'}
-          className="flex-1 min-w-0 bg-transparent text-sm sm:text-base outline-none"
+          className="flex-1 min-w-0 bg-transparent text-sm md:text-base outline-none"
         />
         <button
           type="submit"
@@ -441,11 +607,15 @@ export default function App() {
   );
 
   const messages = active?.messages ?? [];
+  const resolvedBg = resolveWallpaper(bgImage);
 
   return (
     <div className="h-dvh flex bg-white text-slate-900 dark:bg-slate-950 dark:text-slate-100 overflow-hidden">
-      <aside className={`hidden md:block shrink-0 bg-slate-50/90 dark:bg-slate-900/90 border-r border-slate-200 dark:border-slate-800 transition-all duration-200 overflow-hidden ${collapsed ? 'w-0 border-r-0' : 'w-72'}`}>
-        <div className="w-72 h-full">{sidebar}</div>
+      <aside
+        className="hidden md:block shrink-0 bg-slate-50/95 dark:bg-slate-900/95 border-r border-slate-200 dark:border-slate-800 transition-all duration-200 overflow-hidden w-64 data-[collapsed=true]:w-0 data-[collapsed=true]:border-r-0"
+        data-collapsed={collapsed}
+      >
+        <div className="w-64 h-full">{sidebar}</div>
       </aside>
 
       {drawerOpen && (
@@ -455,9 +625,20 @@ export default function App() {
         </div>
       )}
 
-      <main className="flex-1 min-w-0 flex flex-col">
-        <header className="flex items-center gap-2.5 px-4 py-2.5 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/80 dark:bg-slate-950/80 backdrop-blur-sm">
+      <main
+        className="relative flex-1 min-w-0 flex flex-col bg-cover bg-[position:50%_18%]"
+        style={resolvedBg ? { backgroundImage: resolvedBg } : undefined}
+      >
+        {resolvedBg && (
+          <div
+            className="pointer-events-none absolute inset-0 bg-rose-50/75 dark:bg-slate-950/75 transition-opacity duration-200"
+            style={{ opacity: Math.max(0.2, 1 - bgOpacity) }}
+          />
+        )}
+
+        <header className="relative z-20 flex items-center gap-2 px-4 py-2 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/85 dark:bg-slate-950/85">
           <button
+            type="button"
             aria-label="Open sidebar"
             onClick={() => { setDrawerOpen(true); setCollapsed(false); }}
             className={`rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-pink-500 transition-colors ${collapsed ? '' : 'md:hidden'}`}
@@ -467,40 +648,164 @@ export default function App() {
           <button
             type="button"
             onClick={() => playNinoVoice('hmph')}
-            className="inline-flex items-center gap-1.5 rounded-full bg-purple-100/90 dark:bg-purple-500/20 text-purple-700 dark:text-purple-300 px-3 py-1 text-xs sm:text-sm font-medium hover:bg-purple-200/80 dark:hover:bg-purple-500/30 transition-colors"
+            className="inline-flex items-center gap-1.5 rounded-full bg-purple-100/90 dark:bg-purple-500/20 text-purple-700 dark:text-purple-300 px-3 py-1 text-xs font-medium hover:bg-purple-200/80 dark:hover:bg-purple-500/30 transition-colors"
           >
             <Sparkles size={13} />
             Nino
           </button>
-          <div className="ml-auto flex items-center gap-2.5">
+
+          <div className="ml-auto flex items-center gap-1.5">
             <PomodoroTimer />
+
+            <div ref={bgMenuRef} className="relative">
+              <button
+                type="button"
+                aria-label="Customize wallpaper"
+                title="Customize Nino wallpaper"
+                onClick={() => setBgMenuOpen((o) => !o)}
+                className={`rounded-full p-2 transition-colors ${
+                  bgImage
+                    ? 'text-pink-500 bg-pink-50/80 dark:bg-pink-500/15 hover:bg-pink-100 dark:hover:bg-pink-500/25'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-pink-500'
+                }`}
+              >
+                <ImageIcon className="w-5 h-5" />
+              </button>
+
+              {bgMenuOpen && (
+                <div
+                  role="dialog"
+                  aria-label="Theme Wallpaper"
+                  className="absolute right-0 mt-2 w-64 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3 shadow-xl space-y-3 z-50"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      Theme Wallpaper
+                    </span>
+                    {bgImage && (
+                      <button
+                        type="button"
+                        onClick={() => setBgImage(null)}
+                        className="text-[11px] font-medium text-slate-400 hover:text-pink-500 transition-colors"
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setBgImage(null)}
+                      className={`flex items-center justify-between rounded-xl border px-2.5 py-2 text-xs font-medium transition-colors ${
+                        !bgImage
+                          ? 'border-pink-400 bg-pink-50 text-pink-600 dark:bg-pink-500/15 dark:text-pink-300'
+                          : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-pink-300'
+                      }`}
+                    >
+                      <span>None</span>
+                      {!bgImage && <Check size={13} />}
+                    </button>
+
+                    {WALLPAPER_PRESETS.map((preset) => {
+                      const selected = bgImage === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => setBgImage(preset.id)}
+                          className={`group relative overflow-hidden rounded-xl border px-2.5 py-2 text-left text-xs font-medium transition-all ${
+                            selected
+                              ? 'border-pink-400 ring-1 ring-pink-400 text-slate-900 dark:text-white'
+                              : 'border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:border-pink-300'
+                          }`}
+                        >
+                          <span
+                            className="pointer-events-none absolute inset-0 bg-cover bg-[position:50%_18%] opacity-55 group-hover:opacity-75 transition-opacity"
+                            style={{
+                              backgroundImage: preset.file
+                                ? `url("${preset.file}"), ${preset.fallback}`
+                                : preset.fallback,
+                            }}
+                          />
+                          <span className="relative flex items-center justify-between gap-1 drop-shadow-xs">
+                            <span className="truncate">{preset.label}</span>
+                            {selected && <Check size={13} className="shrink-0 text-pink-600" />}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {bgImage && (
+                    <div className="space-y-1 pt-0.5 border-t border-slate-200/70 dark:border-slate-800">
+                      <div className="flex items-center justify-between text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        <span>Visibility</span>
+                        <span className="tabular-nums text-pink-500">{Math.round(bgOpacity * 100)}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.1}
+                        max={0.65}
+                        step={0.05}
+                        value={bgOpacity}
+                        onChange={(e) => setBgOpacity(Number(e.target.value))}
+                        className="w-full accent-pink-500 cursor-pointer"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
             <button
               type="button"
               aria-label={muted ? 'Unmute Nino' : 'Mute Nino'}
               aria-pressed={muted}
               onClick={toggleMute}
-              className="rounded-full p-2 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-pink-500 transition-colors"
+              className="rounded-full p-2 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-pink-500 transition-colors"
             >
-              {muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
+              {muted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
+            </button>
+            <button
+              type="button"
+              aria-label="Toggle theme"
+              onClick={toggleTheme}
+              className="rounded-full p-2 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-pink-500 active:scale-90 transition-all duration-300"
+            >
+              <div className="relative h-5 w-5">
+                <Sun
+                  className={`w-full h-full absolute inset-0 transition-all duration-300 ${
+                    dark ? 'rotate-0 scale-100 opacity-100 text-amber-400' : '-rotate-90 scale-0 opacity-0'
+                  }`}
+                />
+                <Moon
+                  className={`w-full h-full absolute inset-0 transition-all duration-300 ${
+                    dark ? 'rotate-90 scale-0 opacity-0' : 'rotate-0 scale-100 opacity-100'
+                  }`}
+                />
+              </div>
             </button>
           </div>
         </header>
 
         {messages.length === 0 && !busy ? (
-          <div className="flex-1 flex flex-col items-center justify-center gap-4 px-6 pb-10">
+          <div className="relative z-10 flex-1 flex flex-col items-center justify-center gap-3 px-6 pb-8">
             <NinoAvatar size="lg" onClick={() => playNinoVoice('hmph')} />
-            <div className="space-y-1 text-center max-w-xl">
-              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight">What do you want to learn? Don't make me wait.</h1>
-              <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+            <div className="space-y-1 text-center max-w-2xl">
+              <h1 className="text-xl sm:text-2xl md:text-3xl font-semibold tracking-tight [text-shadow:0_1px_2px_rgba(255,255,255,0.95)] dark:[text-shadow:0_1px_3px_rgba(2,6,23,0.95)]">
+                What do you want to learn? Don't make me wait.
+              </h1>
+              <p className="text-sm md:text-base text-slate-700 dark:text-slate-200 [text-shadow:0_1px_2px_rgba(255,255,255,0.95)] dark:[text-shadow:0_1px_3px_rgba(2,6,23,0.95)]">
                 Ask a topic, paste notes or formulas, or attach a screenshot for quizzes and flashcards.
               </p>
             </div>
-            <div className="w-full max-w-2xl mt-1">{inputBar}</div>
+            <div className="w-full max-w-2xl md:max-w-3xl mt-1">{inputBar}</div>
           </div>
         ) : (
           <>
-            <div className="flex-1 overflow-y-auto">
-              <div className="mx-auto max-w-3xl px-4 sm:px-6 py-6 space-y-6">
+            <div className="relative z-10 flex-1 overflow-y-auto">
+              <div className="mx-auto max-w-3xl md:max-w-4xl px-4 sm:px-6 pt-4 pb-16 space-y-4">
                 {messages.map((m) => {
                   if (m.role === 'user') {
                     return (
@@ -509,10 +814,10 @@ export default function App() {
                           <img
                             src={m.image.previewUrl ?? `data:${m.image.mimeType};base64,${m.image.data}`}
                             alt="Uploaded study material"
-                            className="max-h-60 max-w-[75%] rounded-2xl border border-slate-200 dark:border-slate-700 object-contain shadow-sm"
+                            className="max-h-60 max-w-[75%] rounded-xl border border-slate-200 dark:border-slate-700 object-contain shadow-sm"
                           />
                         )}
-                        <p className="max-w-[85%] rounded-2xl bg-pink-500 text-white px-4 py-2 text-sm whitespace-pre-wrap break-words">{m.content}</p>
+                        <p className="max-w-[80%] rounded-2xl bg-pink-500 text-white px-4 py-2 text-sm md:text-base whitespace-pre-wrap break-words shadow-xs">{m.content}</p>
                       </div>
                     );
                   }
@@ -520,14 +825,23 @@ export default function App() {
                   return (
                     <div key={m.id} className="flex gap-3">
                       <NinoAvatar size="sm" onClick={() => playNinoVoice('hmph')} />
-                      <div className="min-w-0 flex-1 space-y-4">
-                        <div className="text-sm leading-relaxed break-words space-y-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_ul]:list-disc [&_ul]:pl-5 [&_blockquote]:border-l-2 [&_blockquote]:border-purple-400 [&_blockquote]:pl-3 [&_code]:bg-slate-100 dark:[&_code]:bg-slate-800 [&_code]:px-1 [&_code]:rounded [&_pre]:overflow-x-auto [&_pre]:bg-slate-100 dark:[&_pre]:bg-slate-800 [&_pre]:p-2 [&_pre]:rounded">
-                          <ReactMarkdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]}>{m.content}</ReactMarkdown>
+                      <div className="min-w-0 flex-1 space-y-2.5">
+                        <div
+                          className={`text-sm md:text-base leading-6 md:leading-7 break-words space-y-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_ul]:list-disc [&_ul]:pl-5 [&_blockquote]:border-l-2 [&_blockquote]:border-purple-400 [&_blockquote]:pl-3 [&_code]:bg-slate-100/90 dark:[&_code]:bg-slate-800/90 [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:rounded [&_pre]:overflow-x-auto [&_pre]:bg-slate-100/90 dark:[&_pre]:bg-slate-800/90 [&_pre]:p-3 [&_pre]:rounded ${
+                            resolvedBg
+                              ? '[text-shadow:0_1px_2px_rgba(255,255,255,0.95)] dark:[text-shadow:0_1px_3px_rgba(2,6,23,0.95)]'
+                              : ''
+                          }`}
+                        >
+                          <ReactMarkdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]}>
+                            {normalizeMath(m.content)}
+                          </ReactMarkdown>
                         </div>
                         <button
+                          type="button"
                           onClick={() => saveNote(m)}
                           disabled={saved}
-                          className="flex items-center gap-1 text-xs text-purple-500 hover:text-pink-500 disabled:opacity-50"
+                          className="inline-flex items-center gap-1.5 rounded-full border border-purple-200 dark:border-purple-500/30 bg-white/85 dark:bg-slate-900/85 px-3 py-1 text-xs md:text-sm font-medium text-purple-600 dark:text-purple-300 hover:bg-purple-50 dark:hover:bg-purple-500/10 hover:text-pink-500 disabled:opacity-50 transition-colors"
                         >
                           <BookmarkPlus size={14} /> {saved ? 'Saved' : 'Save as Note'}
                         </button>
@@ -535,35 +849,32 @@ export default function App() {
                           <div className="flex flex-wrap gap-2">
                             {!m.quiz && (
                               <button
+                                type="button"
                                 onClick={() => void generate('quiz', m.id)}
                                 disabled={!!generating[m.id]}
-                                className="rounded-full border border-pink-300 px-4 py-1.5 text-sm text-pink-600 hover:bg-pink-50 dark:hover:bg-pink-500/10 disabled:opacity-50"
+                                className="rounded-full border border-pink-300 bg-white/85 dark:bg-slate-900/85 px-4 py-1.5 text-sm font-medium text-pink-600 hover:bg-pink-50 dark:hover:bg-pink-500/10 disabled:opacity-50 transition-colors"
                               >
                                 {generating[m.id] === 'quiz' ? 'Writing quiz...' : 'Create quiz'}
                               </button>
                             )}
                             {!m.flashcards && (
                               <button
+                                type="button"
                                 onClick={() => void generate('flashcards', m.id)}
                                 disabled={!!generating[m.id]}
-                                className="rounded-full border border-purple-300 px-4 py-1.5 text-sm text-purple-600 hover:bg-purple-50 dark:hover:bg-purple-500/10 disabled:opacity-50"
+                                className="rounded-full border border-purple-300 bg-white/85 dark:bg-slate-900/85 px-4 py-1.5 text-sm font-medium text-purple-600 hover:bg-purple-50 dark:hover:bg-purple-500/10 disabled:opacity-50 transition-colors"
                               >
                                 {generating[m.id] === 'flashcards' ? 'Making cards...' : 'Create flashcards'}
                               </button>
                             )}
                           </div>
                         )}
-                        {genErrors[m.id] && <p className="text-sm text-red-500">Tch, that failed: {genErrors[m.id]}</p>}
+                        {genErrors[m.id] && <p className="text-xs md:text-sm text-red-500">Tch, that failed: {genErrors[m.id]}</p>}
                         {m.quiz && m.quiz.length > 0 && (
                           <QuizCard
                             questions={m.quiz}
                             onAnswer={(ok) => playNinoVoice(ok ? 'correct' : 'wrong')}
-                            onFinish={(score, total) => {
-                              const percentage = (score / total) * 100;
-                              if (percentage >= 80) {
-                                playNinoVoice('praise');
-                              }
-                            }}
+                            onFinish={handleQuizFinish}
                           />
                         )}
                         {m.flashcards && m.flashcards.length > 0 && <FlashcardCard cards={m.flashcards} />}
@@ -575,32 +886,12 @@ export default function App() {
                 <div ref={endRef} />
               </div>
             </div>
-            <div className="mx-auto w-full max-w-3xl px-4 sm:px-6 pr-16 pb-4">{inputBar}</div>
+            <div className="relative z-10 w-full px-4 sm:px-6 pb-3">
+              <div className="mx-auto max-w-2xl md:max-w-3xl">{inputBar}</div>
+            </div>
           </>
         )}
       </main>
-
-      <button
-        type="button"
-        aria-label="Toggle theme"
-        onClick={toggleTheme}
-        className="fixed bottom-4 right-4 z-30 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-2.5 shadow-md hover:border-pink-400 hover:text-pink-500 active:scale-90 transition-all duration-300"
-      >
-        <div className="relative h-[18px] w-[18px]">
-          <Sun
-            size={18}
-            className={`absolute inset-0 transition-all duration-300 ${
-              dark ? 'rotate-0 scale-100 opacity-100 text-amber-400' : '-rotate-90 scale-0 opacity-0'
-            }`}
-          />
-          <Moon
-            size={18}
-            className={`absolute inset-0 transition-all duration-300 ${
-              dark ? 'rotate-90 scale-0 opacity-0' : 'rotate-0 scale-100 opacity-100'
-            }`}
-          />
-        </div>
-      </button>
 
       <SubtitleOverlay />
     </div>
