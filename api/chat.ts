@@ -51,7 +51,7 @@ export default async function handler(req: Request) {
     { role: 'user', parts: [{ text: `${STUDY_INSTRUCTION}${memoryNote}\n\nUser request: ${prompt}` }] },
   ];
 
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`;
 
   const response = await fetch(endpoint, {
     method: 'POST',
