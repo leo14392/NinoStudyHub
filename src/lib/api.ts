@@ -37,14 +37,24 @@ export async function askNino(
   return { reply: String(data.reply ?? ''), isStudyTopic: data.isStudyTopic === true };
 }
 
-export async function generateQuiz(lesson: Message[]): Promise<QuizQuestion[]> {
-  const data = await post({ mode: 'quiz', prompt: 'Make the quiz now.', history: toHistory(lesson) });
+export async function generateQuiz(lesson: Message[], count = 10): Promise<QuizQuestion[]> {
+  const data = await post({
+    mode: 'quiz',
+    prompt: `Make a ${count}-question quiz now.`,
+    history: toHistory(lesson),
+    count,
+  });
   if (!Array.isArray(data.quiz) || data.quiz.length === 0) throw new Error('No quiz came back.');
   return data.quiz as QuizQuestion[];
 }
 
-export async function generateFlashcards(lesson: Message[]): Promise<Flashcard[]> {
-  const data = await post({ mode: 'flashcards', prompt: 'Make the flashcards now.', history: toHistory(lesson) });
+export async function generateFlashcards(lesson: Message[], count = 10): Promise<Flashcard[]> {
+  const data = await post({
+    mode: 'flashcards',
+    prompt: `Make ${count} flashcards now.`,
+    history: toHistory(lesson),
+    count,
+  });
   if (!Array.isArray(data.flashcards) || data.flashcards.length === 0) throw new Error('No flashcards came back.');
   return data.flashcards as Flashcard[];
 }

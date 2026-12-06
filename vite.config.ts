@@ -33,10 +33,11 @@ function devApi(): Plugin {
           response.headers.forEach((value, key) => res.setHeader(key, value));
           res.end(Buffer.from(await response.arrayBuffer()));
         } catch (err) {
-          server.config.logger.error(String(err));
+          const message = err instanceof Error ? err.message : String(err);
+          server.config.logger.error(message);
           res.statusCode = 500;
           res.setHeader('Content-Type', 'application/json');
-          res.end(JSON.stringify({ error: 'Dev API error' }));
+          res.end(JSON.stringify({ error: message }));
         }
       });
     },

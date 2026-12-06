@@ -1,23 +1,52 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Check, X } from 'lucide-react';
 import type { QuizQuestion } from '../types/study';
 
 const LETTERS = ['A', 'B', 'C', 'D'];
 
-export default function QuizCard({ questions, onAnswer, onFinish }: { questions: QuizQuestion[]; onAnswer?: (correct: boolean) => void; onFinish?: (score: number, total: number) => void }) {
+export interface MissedQuestion {
+  question: string;
+  userAnswer: string;
+  correctAnswer: string;
+}
+
+interface QuizCardProps {
+  questions: QuizQuestion[];
+  onAnswer?: (correct: boolean) => void;
+  onFinish?: (score: number, total: number, missed: MissedQuestion[]) => void;
+}
+
+export default function QuizCard({ questions, onAnswer, onFinish }: QuizCardProps) {
   const [index, setIndex] = useState(0);
   const [answers, setAnswers] = useState<(number | null)[]>(() => questions.map(() => null));
+  const reportedRef = useRef(false);
+
   const q = questions[index];
-  if (!q) return null;
-  const chosen = answers[index];
-  const score = answers.filter((a, i) => a === questions[i].answerIndex).length;
-  const finished = answers.every((a) => a !== null);
+  const chosen = answers[index] ?? null;
+  const score = answers.filter((a, i) => a === questions[i]?.answerIndex).length;
+  const finished = questions.length > 0 && answers.every((a) => a !== null);
 
   useEffect(() => {
-    if (finished && onFinish) {
-      onFinish(score, questions.length);
-    }
-  }, [finished, score, questions.length, onFinish]);
+    if (!finished || reportedRef.current || !onFinish) return;
+    reportedRef.current = true;
+
+    const missed: MissedQuestion[] = [];
+    questions.forEach((item, i) => {
+      const picked = answers[i];
+      if (picked !== null && picked !== item.answerIndex) {
+        const opts = item.options.slice(0, 4);
+        missed.push({
+          question: item.question,
+          userAnswer: opts[picked] ?? 'Unknown',
+          correctAnswer: opts[item.answerIndex] ?? 'Unknown',
+        });
+      }
+    });
+
+    onFinish(score, questions.length, missed);
+  }, [finished, answers, questions, score, onFinish]);
+
+  if (!q) return null;
 
   return (
     <section className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-4 space-y-3">

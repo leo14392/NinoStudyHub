@@ -1,17 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Coffee, Flame, Pause, Play, RotateCcw } from 'lucide-react';
-import { playNinoVoice } from '../utils/ninoAudio';
 
-type Phase = 'focus' | 'break';
-
-const DURATIONS: Record<Phase, number> = {
-  focus: 25 * 60,
-  break: 5 * 60,
-};
+const FOCUS_SECONDS = 25 * 60;
+const BREAK_SECONDS = 5 * 60;
 
 export default function PomodoroTimer() {
-  const [phase, setPhase] = useState<Phase>('focus');
-  const [secondsLeft, setSecondsLeft] = useState(DURATIONS.focus);
+  const [mode, setMode] = useState<'focus' | 'break'>('focus');
+  const [secondsLeft, setSecondsLeft] = useState(FOCUS_SECONDS);
   const [running, setRunning] = useState(false);
 
   useEffect(() => {
@@ -19,81 +14,74 @@ export default function PomodoroTimer() {
     const id = window.setInterval(() => {
       setSecondsLeft((prev) => {
         if (prev <= 1) {
-          const nextPhase: Phase = phase === 'focus' ? 'break' : 'focus';
-          if (phase === 'focus') {
-            playNinoVoice('praise');
-          } else {
-            playNinoVoice('intro');
-          }
-          setPhase(nextPhase);
-          return DURATIONS[nextPhase];
+          setRunning(false);
+          const nextMode = mode === 'focus' ? 'break' : 'focus';
+          setMode(nextMode);
+          return nextMode === 'focus' ? FOCUS_SECONDS : BREAK_SECONDS;
         }
         return prev - 1;
       });
     }, 1000);
     return () => window.clearInterval(id);
-  }, [running, phase]);
+  }, [running, mode]);
 
-  const toggle = () => {
-    if (!running && phase === 'focus' && secondsLeft === DURATIONS.focus) {
-      playNinoVoice('intro');
-    }
-    setRunning((r) => !r);
+  const toggleMode = () => {
+    const nextMode = mode === 'focus' ? 'break' : 'focus';
+    setRunning(false);
+    setMode(nextMode);
+    setSecondsLeft(nextMode === 'focus' ? FOCUS_SECONDS : BREAK_SECONDS);
   };
 
   const reset = () => {
     setRunning(false);
-    setSecondsLeft(DURATIONS[phase]);
-  };
-
-  const switchPhase = (next: Phase) => {
-    setRunning(false);
-    setPhase(next);
-    setSecondsLeft(DURATIONS[next]);
+    setSecondsLeft(mode === 'focus' ? FOCUS_SECONDS : BREAK_SECONDS);
   };
 
   const mins = String(Math.floor(secondsLeft / 60)).padStart(2, '0');
   const secs = String(secondsLeft % 60).padStart(2, '0');
+  const isFocus = mode === 'focus';
 
   return (
     <div
-      className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
-        phase === 'focus'
-          ? 'border-pink-200 bg-pink-50/80 text-pink-700 dark:border-pink-500/30 dark:bg-pink-500/15 dark:text-pink-300'
-          : 'border-purple-200 bg-purple-50/80 text-purple-700 dark:border-purple-500/30 dark:bg-purple-500/15 dark:text-purple-300'
+      className={`inline-flex h-8 items-center gap-1.5 rounded-full border pl-3 pr-1.5 text-xs font-medium leading-none select-none transition-colors ${
+        isFocus
+          ? 'border-pink-200 bg-pink-50/90 text-pink-600 dark:border-pink-500/30 dark:bg-pink-500/15 dark:text-pink-300'
+          : 'border-purple-200 bg-purple-50/90 text-purple-600 dark:border-purple-500/30 dark:bg-purple-500/15 dark:text-purple-300'
       }`}
     >
       <button
         type="button"
-        onClick={() => switchPhase(phase === 'focus' ? 'break' : 'focus')}
-        title={phase === 'focus' ? 'Focus mode (click for 5m break)' : 'Break mode (click for 25m focus)'}
-        className="flex items-center gap-1 hover:opacity-80"
+        onClick={toggleMode}
+        title="Switch between Focus and Break"
+        className="inline-flex items-center gap-1.5 leading-none hover:opacity-80 transition-opacity"
       >
-        {phase === 'focus' ? <Flame size={13} /> : <Coffee size={13} />}
-        <span className="hidden sm:inline">{phase === 'focus' ? 'Focus' : 'Break'}</span>
+        {isFocus ? <Flame size={13} className="shrink-0" /> : <Coffee size={13} className="shrink-0" />}
+        <span>{isFocus ? 'Focus' : 'Break'}</span>
       </button>
 
-      <span className="font-mono tabular-nums font-semibold tracking-tight px-0.5">
+      <span className="font-semibold tabular-nums leading-none">
         {mins}:{secs}
       </span>
 
-      <button
-        type="button"
-        aria-label={running ? 'Pause timer' : 'Start timer'}
-        onClick={toggle}
-        className="rounded-full p-0.5 hover:bg-black/5 dark:hover:bg-white/10"
-      >
-        {running ? <Pause size={13} /> : <Play size={13} />}
-      </button>
+      <div className="inline-flex items-center gap-0.5 ml-0.5">
+        <button
+          type="button"
+          aria-label={running ? 'Pause timer' : 'Start timer'}
+          onClick={() => setRunning((r) => !r)}
+          className="inline-flex h-6 w-6 items-center justify-center rounded-full hover:bg-pink-200/60 dark:hover:bg-pink-500/20 transition-colors"
+        >
+          {running ? <Pause size={13} /> : <Play size={13} />}
+        </button>
 
-      <button
-        type="button"
-        aria-label="Reset timer"
-        onClick={reset}
-        className="rounded-full p-0.5 opacity-70 hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10"
-      >
-        <RotateCcw size={12} />
-      </button>
+        <button
+          type="button"
+          aria-label="Reset timer"
+          onClick={reset}
+          className="inline-flex h-6 w-6 items-center justify-center rounded-full hover:bg-pink-200/60 dark:hover:bg-pink-500/20 transition-colors"
+        >
+          <RotateCcw size={13} />
+        </button>
+      </div>
     </div>
   );
 }
