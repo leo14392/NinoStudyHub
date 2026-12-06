@@ -5,8 +5,8 @@ import ReactMarkdown from 'react-markdown';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import {
-  BookmarkPlus, Brain, ChevronDown, Moon, NotebookText, PanelLeftClose, PanelLeftOpen,
-  Paperclip, Plus, Search, Send, Sun, Trash2, Volume2, VolumeX, X,
+  BookmarkPlus, Brain, Moon, NotebookText, PanelLeftClose, PanelLeftOpen,
+  Paperclip, Plus, Search, Send, Sparkles, Sun, Trash2, Volume2, VolumeX, X,
 } from 'lucide-react';
 import type { ChatSession, ImageAttachment, Message, StudyNote } from './types/study';
 import { askNino, generateFlashcards, generateQuiz } from './lib/api';
@@ -17,6 +17,7 @@ import QuizCard from './components/QuizCard';
 import FlashcardCard from './components/FlashcardCard';
 import ThinkingBubble from './components/ThinkingBubble';
 import SubtitleOverlay from './components/SubtitleOverlay';
+import PomodoroTimer from './components/PomodoroTimer';
 
 type Panel = 'chats' | 'notes' | 'memory';
 
@@ -257,8 +258,10 @@ export default function App() {
   const navBtn = (p: Panel, label: string, Icon: typeof Plus) => (
     <button
       onClick={() => { setPanel(p); setSearching(false); }}
-      className={`flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-left ${
-        panel === p && !searching ? 'bg-pink-50 text-pink-600 dark:bg-pink-500/15 dark:text-pink-300' : 'hover:bg-slate-200/60 dark:hover:bg-slate-800'
+      className={`flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-left transition-colors ${
+        panel === p && !searching
+          ? 'bg-pink-50 text-pink-600 font-medium dark:bg-pink-500/15 dark:text-pink-300'
+          : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800'
       }`}
     >
       <Icon size={16} /> {label}
@@ -267,23 +270,33 @@ export default function App() {
 
   const sidebar = (
     <div className="flex flex-col h-full min-h-0 p-3 gap-1">
-      <div className="flex items-center gap-2 mb-2">
+      <div className="flex items-center gap-2.5 px-1.5 py-1 mb-2">
         <NinoAvatar size="sm" onClick={() => playNinoVoice('hmph')} />
-        <span className="font-semibold">Nino</span>
+        <div className="leading-tight">
+          <span className="font-semibold text-sm block">Nino</span>
+          <span className="text-[11px] text-slate-400">Study Tutor</span>
+        </div>
         <button
           aria-label="Collapse sidebar"
           onClick={() => (drawerOpen ? setDrawerOpen(false) : setCollapsed(true))}
-          className="ml-auto text-slate-500 hover:text-pink-500"
+          className="ml-auto rounded-lg p-1.5 text-slate-500 hover:bg-slate-200/60 dark:hover:bg-slate-800 hover:text-pink-500 transition-colors"
         >
-          {drawerOpen ? <X size={20} /> : <PanelLeftClose size={20} />}
+          {drawerOpen ? <X size={18} /> : <PanelLeftClose size={18} />}
         </button>
       </div>
-      <button onClick={newChat} className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm hover:bg-slate-200/60 dark:hover:bg-slate-800">
+      <button
+        onClick={newChat}
+        className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-slate-700 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors"
+      >
         <Plus size={16} /> New chat
       </button>
       <button
         onClick={() => { setSearching(true); setPanel('chats'); }}
-        className={`flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-left ${searching ? 'bg-pink-50 text-pink-600 dark:bg-pink-500/15' : 'hover:bg-slate-200/60 dark:hover:bg-slate-800'}`}
+        className={`flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-left transition-colors ${
+          searching
+            ? 'bg-pink-50 text-pink-600 font-medium dark:bg-pink-500/15 dark:text-pink-300'
+            : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800'
+        }`}
       >
         <Search size={16} /> Search chats
       </button>
@@ -298,19 +311,19 @@ export default function App() {
                 autoFocus
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search chats"
+                placeholder="Search chats..."
                 className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-sm outline-none focus:border-pink-400"
               />
             )}
-            {groups.length === 0 && <p className="px-3 text-xs text-slate-400">No chats yet.</p>}
+            {groups.length === 0 && <p className="px-3 py-2 text-xs text-slate-400">No chats yet.</p>}
             {groups.map((g) => (
               <div key={g.label}>
-                <p className="px-3 py-1 text-xs font-semibold text-slate-400">{g.label}</p>
+                <p className="px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">{g.label}</p>
                 {g.items.map((c) => (
                   <div
                     key={c.id}
                     onClick={() => { setActiveId(c.id); setDrawerOpen(false); }}
-                    className={`group flex items-center gap-2 rounded-lg px-3 py-2 text-sm cursor-pointer ${
+                    className={`group flex items-center gap-2 rounded-lg px-3 py-2 text-sm cursor-pointer transition-colors ${
                       c.id === activeId ? 'bg-pink-50 text-pink-600 dark:bg-pink-500/15 dark:text-pink-300' : 'hover:bg-slate-200/60 dark:hover:bg-slate-800'
                     }`}
                   >
@@ -318,7 +331,7 @@ export default function App() {
                     <button
                       aria-label="Delete chat"
                       onClick={(e) => { e.stopPropagation(); deleteChat(c.id); }}
-                      className="text-slate-400 hover:text-pink-500 md:opacity-0 group-hover:opacity-100"
+                      className="text-slate-400 hover:text-pink-500 md:opacity-0 group-hover:opacity-100 transition-opacity"
                     >
                       <Trash2 size={14} />
                     </button>
@@ -330,7 +343,7 @@ export default function App() {
         )}
         {panel === 'notes' && (
           notes.length === 0 ? (
-            <p className="px-3 text-xs text-slate-400">No notes yet. Use "Save as Note" on a reply.</p>
+            <p className="px-3 py-2 text-xs text-slate-400">No notes yet. Use "Save as Note" on a reply.</p>
           ) : (
             notes.map((n) => (
               <details key={n.id} className="rounded-lg border border-slate-200 dark:border-slate-700 p-2 text-sm">
@@ -348,13 +361,14 @@ export default function App() {
           )
         )}
         {panel === 'memory' && (
-          <div className="space-y-1">
+          <div className="space-y-1.5">
             <p className="px-1 text-xs text-slate-400">Tell Nino what to remember about you (goals, level, exams).</p>
             <textarea
               value={memory}
               onChange={(e) => setMemory(e.target.value)}
               rows={8}
-              className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-2 text-sm outline-none focus:border-pink-400"
+              placeholder="e.g., BSIT student, reviewing databases and calculus..."
+              className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-2.5 text-sm outline-none focus:border-pink-400"
             />
           </div>
         )}
@@ -388,7 +402,7 @@ export default function App() {
 
       <form
         onSubmit={(e) => void send(e)}
-        className="flex items-center gap-2 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 pl-4 pr-2 py-2 shadow-sm focus-within:border-pink-400"
+        className="flex items-center gap-2.5 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 pl-4 pr-2 py-2 shadow-sm hover:border-slate-300 dark:hover:border-slate-600 focus-within:border-pink-400 transition-colors"
       >
         <input
           ref={fileInputRef}
@@ -403,7 +417,7 @@ export default function App() {
           title="Upload or paste an image"
           disabled={busy}
           onClick={() => fileInputRef.current?.click()}
-          className="text-slate-400 hover:text-pink-500 disabled:opacity-40 transition-colors"
+          className="rounded-full p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-pink-500 disabled:opacity-40 transition-colors"
         >
           <Paperclip size={18} />
         </button>
@@ -412,13 +426,13 @@ export default function App() {
           onChange={(e) => setInput(e.target.value)}
           onPaste={(e) => void handlePaste(e)}
           placeholder={attachedImage ? 'Ask about this image...' : 'Ask anything or paste an image'}
-          className="flex-1 min-w-0 bg-transparent text-base outline-none"
+          className="flex-1 min-w-0 bg-transparent text-sm sm:text-base outline-none"
         />
         <button
           type="submit"
           aria-label="Send"
           disabled={busy || (!input.trim() && !attachedImage)}
-          className="rounded-full bg-pink-500 p-2 text-white disabled:opacity-40"
+          className="rounded-full bg-pink-500 p-2 text-white hover:bg-pink-600 disabled:opacity-40 transition-colors"
         >
           <Send size={16} />
         </button>
@@ -429,8 +443,8 @@ export default function App() {
   const messages = active?.messages ?? [];
 
   return (
-    <div className={`h-dvh flex bg-white text-slate-900 dark:bg-slate-950 dark:text-slate-100 overflow-hidden`}>
-      <aside className={`hidden md:block shrink-0 bg-slate-50 dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 transition-all overflow-hidden ${collapsed ? 'w-0 border-r-0' : 'w-72'}`}>
+    <div className="h-dvh flex bg-white text-slate-900 dark:bg-slate-950 dark:text-slate-100 overflow-hidden">
+      <aside className={`hidden md:block shrink-0 bg-slate-50/90 dark:bg-slate-900/90 border-r border-slate-200 dark:border-slate-800 transition-all duration-200 overflow-hidden ${collapsed ? 'w-0 border-r-0' : 'w-72'}`}>
         <div className="w-72 h-full">{sidebar}</div>
       </aside>
 
@@ -442,40 +456,51 @@ export default function App() {
       )}
 
       <main className="flex-1 min-w-0 flex flex-col">
-        <header className="flex items-center gap-2 px-3 py-2 border-b border-slate-200 dark:border-slate-800">
+        <header className="flex items-center gap-2.5 px-4 py-2.5 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/80 dark:bg-slate-950/80 backdrop-blur-sm">
           <button
             aria-label="Open sidebar"
             onClick={() => { setDrawerOpen(true); setCollapsed(false); }}
-            className={`text-slate-500 hover:text-pink-500 ${collapsed ? '' : 'md:hidden'}`}
+            className={`rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-pink-500 transition-colors ${collapsed ? '' : 'md:hidden'}`}
           >
-            <PanelLeftOpen size={20} />
+            <PanelLeftOpen size={18} />
           </button>
           <button
+            type="button"
             onClick={() => playNinoVoice('hmph')}
-            className="flex items-center gap-1 rounded-full bg-purple-100 dark:bg-purple-500/20 text-purple-700 dark:text-purple-300 px-3 py-1 text-sm font-medium hover:bg-purple-200 dark:hover:bg-purple-500/30 transition-colors"
+            className="inline-flex items-center gap-1.5 rounded-full bg-purple-100/90 dark:bg-purple-500/20 text-purple-700 dark:text-purple-300 px-3 py-1 text-xs sm:text-sm font-medium hover:bg-purple-200/80 dark:hover:bg-purple-500/30 transition-colors"
           >
-            Nino <ChevronDown size={14} />
+            <Sparkles size={13} />
+            Nino
           </button>
-          <button
-            aria-label={muted ? 'Unmute Nino' : 'Mute Nino'}
-            aria-pressed={muted}
-            onClick={toggleMute}
-            className="ml-auto text-slate-500 hover:text-pink-500"
-          >
-            {muted ? <VolumeX size={20} /> : <Volume2 size={20} />}
-          </button>
+          <div className="ml-auto flex items-center gap-2.5">
+            <PomodoroTimer />
+            <button
+              type="button"
+              aria-label={muted ? 'Unmute Nino' : 'Mute Nino'}
+              aria-pressed={muted}
+              onClick={toggleMute}
+              className="rounded-full p-2 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-pink-500 transition-colors"
+            >
+              {muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
+            </button>
+          </div>
         </header>
 
         {messages.length === 0 && !busy ? (
-          <div className="flex-1 flex flex-col items-center justify-center gap-5 px-4">
+          <div className="flex-1 flex flex-col items-center justify-center gap-4 px-6 pb-10">
             <NinoAvatar size="lg" onClick={() => playNinoVoice('hmph')} />
-            <h1 className="text-xl sm:text-2xl font-semibold text-center">What do you want to learn? Don't make me wait.</h1>
-            <div className="w-full max-w-2xl">{inputBar}</div>
+            <div className="space-y-1 text-center max-w-xl">
+              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight">What do you want to learn? Don't make me wait.</h1>
+              <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+                Ask a topic, paste notes or formulas, or attach a screenshot for quizzes and flashcards.
+              </p>
+            </div>
+            <div className="w-full max-w-2xl mt-1">{inputBar}</div>
           </div>
         ) : (
           <>
             <div className="flex-1 overflow-y-auto">
-              <div className="mx-auto max-w-3xl px-4 py-6 space-y-6">
+              <div className="mx-auto max-w-3xl px-4 sm:px-6 py-6 space-y-6">
                 {messages.map((m) => {
                   if (m.role === 'user') {
                     return (
@@ -530,9 +555,9 @@ export default function App() {
                         )}
                         {genErrors[m.id] && <p className="text-sm text-red-500">Tch, that failed: {genErrors[m.id]}</p>}
                         {m.quiz && m.quiz.length > 0 && (
-                          <QuizCard 
-                            questions={m.quiz} 
-                            onAnswer={(ok) => playNinoVoice(ok ? 'correct' : 'wrong')} 
+                          <QuizCard
+                            questions={m.quiz}
+                            onAnswer={(ok) => playNinoVoice(ok ? 'correct' : 'wrong')}
                             onFinish={(score, total) => {
                               const percentage = (score / total) * 100;
                               if (percentage >= 80) {
@@ -550,12 +575,13 @@ export default function App() {
                 <div ref={endRef} />
               </div>
             </div>
-            <div className="mx-auto w-full max-w-3xl px-4 pr-16 pb-4">{inputBar}</div>
+            <div className="mx-auto w-full max-w-3xl px-4 sm:px-6 pr-16 pb-4">{inputBar}</div>
           </>
         )}
       </main>
 
       <button
+        type="button"
         aria-label="Toggle theme"
         onClick={toggleTheme}
         className="fixed bottom-4 right-4 z-30 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-2.5 shadow-md hover:border-pink-400 hover:text-pink-500 active:scale-90 transition-all duration-300"
