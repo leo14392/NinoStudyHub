@@ -70,6 +70,13 @@ type GeminiPart =
   | { text: string }
   | { inlineData: { data: string; mimeType: string } };
 
+interface HistoryItem {
+  role: string;
+  content: string;
+  image?: ImagePayload;
+  pdf?: PdfPayload;
+}
+
 function formatPdfBlock(pdf: PdfPayload): string {
   const scope = pdf.truncated
     ? `pages 1–${pdf.extractedPages} of ${pdf.pageCount}, truncated for length`
@@ -106,7 +113,7 @@ function getModeInstructions(mode: Mode, count: number): string {
   }
 }
 
-const MODE_SCHEMAS: Record<Mode, Record<string, unknown>> = {
+const GEMINI_SCHEMAS: Record<Mode, Record<string, unknown>> = {
   chat: {
     type: 'OBJECT',
     properties: {
@@ -165,10 +172,74 @@ const MODE_SCHEMAS: Record<Mode, Record<string, unknown>> = {
   },
 };
 
+const GROQ_SCHEMAS: Record<Mode, Record<string, unknown>> = {
+  chat: {
+    type: 'object',
+    properties: {
+      reply: { type: 'string' },
+      isStudyTopic: { type: 'boolean' },
+      isInappropriate: { type: 'boolean' },
+    },
+    required: ['reply', 'isStudyTopic', 'isInappropriate'],
+    additionalProperties: false,
+  },
+  quiz: {
+    type: 'object',
+    properties: {
+      quiz: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            type: { type: 'string', enum: ['mcq', 'tf', 'identification'] },
+            question: { type: 'string' },
+            options: { type: 'array', items: { type: 'string' } },
+            answerIndex: { type: 'integer' },
+            answerText: { type: 'string' },
+            acceptableAnswers: { type: 'array', items: { type: 'string' } },
+            explanation: { type: 'string' },
+          },
+          required: [
+            'type',
+            'question',
+            'options',
+            'answerIndex',
+            'answerText',
+            'acceptableAnswers',
+            'explanation',
+          ],
+          additionalProperties: false,
+        },
+      },
+    },
+    required: ['quiz'],
+    additionalProperties: false,
+  },
+  flashcards: {
+    type: 'object',
+    properties: {
+      flashcards: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            front: { type: 'string' },
+            back: { type: 'string' },
+          },
+          required: ['front', 'back'],
+          additionalProperties: false,
+        },
+      },
+    },
+    required: ['flashcards'],
+    additionalProperties: false,
+  },
+};
+
 interface Body {
   mode?: Mode;
   prompt: string;
-  history?: { role: string; content: string; image?: ImagePayload; pdf?: PdfPayload }[];
+  history?: HistoryItem[];
   memory?: string;
   image?: ImagePayload;
   pdf?: PdfPayload;
@@ -190,7 +261,7 @@ function unescapeLiteralNewlines(value: unknown): unknown {
   return value;
 }
 
-function parseGeminiJson(raw: string): unknown {
+function parseModelJson(raw: string): unknown {
   const cleaned = raw
     .trim()
     .replace(/^```(?:json)?\s*/i, '')
@@ -209,6 +280,88 @@ function parseGeminiJson(raw: string): unknown {
   }
 }
 
+function formatParsedResponse(rawText: string, mode: Mode): Response {
+  try {
+    return Response.json(parseModelJson(rawText));
+  } catch {
+    if (mode === 'chat') {
+      const match = rawText.match(/"reply"\s*:\s*"([\s\S]*?)"\s*,\s*"isStudyTopic"\s*:\s*(true|false)/);
+      if (match) {
+        return Response.json({
+          reply: match[1].replace(/\\n/g, '\n').replace(/\\"/g, '"'),
+          isStudyTopic: match[2] === 'true',
+          isInappropriate: false,
+        });
+      }
+      return Response.json({
+        reply: rawText.replace(/\\n/g, '\n'),
+        isStudyTopic: false,
+        isInappropriate: false,
+      });
+    }
+    return Response.json({ error: 'Nino returned something unreadable. Try again.' }, { status: 502 });
+  }
+}
+
+async function callGroqFallback(params: {
+  groqKey: string;
+  mode: Mode;
+  history: HistoryItem[];
+  finalUserText: string;
+}): Promise<{ ok: true; text: string } | { ok: false; status: number; error: string }> {
+  const { groqKey, mode, history, finalUserText } = params;
+
+  const messages = [
+    { role: 'system', content: NINO_SYSTEM_PROMPT },
+    ...history.map((m) => ({
+      role: m.role === 'assistant' || m.role === 'nino' ? 'assistant' : 'user',
+      content: m.pdf?.text ? `${formatPdfBlock(m.pdf)}\n\n${m.content}` : m.content,
+    })),
+    { role: 'user', content: finalUserText },
+  ];
+
+  const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${groqKey}`,
+    },
+    body: JSON.stringify({
+      model: 'openai/gpt-oss-120b',
+      messages,
+      response_format: {
+        type: 'json_schema',
+        json_schema: {
+          name: `nino_${mode}`,
+          strict: true,
+          schema: GROQ_SCHEMAS[mode],
+        },
+      },
+      max_tokens: 4096,
+    }),
+  });
+
+  const data = (await response.json()) as {
+    choices?: { message?: { content?: string } }[];
+    error?: { message?: string };
+  };
+
+  if (!response.ok) {
+    return {
+      ok: false,
+      status: response.status,
+      error: data.error?.message ?? `Groq HTTP ${response.status}`,
+    };
+  }
+
+  const content = data.choices?.[0]?.message?.content;
+  if (!content) {
+    return { ok: false, status: 502, error: 'Empty response from Groq fallback.' };
+  }
+
+  return { ok: true, text: content };
+}
+
 export default async function handler(req: Request) {
   if (req.method !== 'POST') {
     return new Response('Method not allowed', { status: 405 });
@@ -216,14 +369,16 @@ export default async function handler(req: Request) {
 
   const body = (await req.json()) as Body;
   const { prompt, history = [], memory, image, pdf } = body;
-  const mode: Mode = body.mode && body.mode in MODE_SCHEMAS ? body.mode : 'chat';
+  const mode: Mode = body.mode && body.mode in GEMINI_SCHEMAS ? body.mode : 'chat';
   const count =
     typeof body.count === 'number' && Number.isFinite(body.count)
       ? Math.min(25, Math.max(3, Math.round(body.count)))
       : 10;
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
 
-  if (!apiKey) {
+  const geminiKey = process.env.GEMINI_API_KEY?.trim();
+  const groqKey = process.env.GROQ_API_KEY?.trim();
+
+  if (!geminiKey) {
     return Response.json({ error: 'Missing GEMINI_API_KEY' }, { status: 500 });
   }
 
@@ -246,25 +401,25 @@ export default async function handler(req: Request) {
   if (image?.data && image?.mimeType) {
     finalParts.push({ inlineData: { data: image.data, mimeType: image.mimeType } });
   }
+
   const userRequest =
     prompt?.trim() ||
     (pdf ? `Teach and break down "${pdf.name}" in full detail.` : image ? "Explain what's in this image." : '');
   const pdfSection = pdf?.text ? `\n\n${formatPdfBlock(pdf)}` : '';
+  const finalUserText = `${getModeInstructions(mode, count)}${memoryNote}${pdfSection}\n\nUser request: ${userRequest}`;
 
-  finalParts.push({
-    text: `${getModeInstructions(mode, count)}${memoryNote}${pdfSection}\n\nUser request: ${userRequest}`,
-  });
+  finalParts.push({ text: finalUserText });
 
   const contents = [
     ...historyContents,
     { role: 'user', parts: finalParts },
   ];
 
-  const endpoint =
+  const geminiEndpoint =
     'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=' +
-    encodeURIComponent(apiKey);
+    encodeURIComponent(geminiKey);
 
-  const response = await fetch(endpoint, {
+  const response = await fetch(geminiEndpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -272,7 +427,7 @@ export default async function handler(req: Request) {
       contents,
       generationConfig: {
         responseMimeType: 'application/json',
-        responseSchema: MODE_SCHEMAS[mode],
+        responseSchema: GEMINI_SCHEMAS[mode],
         maxOutputTokens: 8192,
       },
     }),
@@ -286,11 +441,6 @@ export default async function handler(req: Request) {
     promptFeedback?: { blockReason?: string };
     error?: { message?: string };
   };
-
-  if (!response.ok) {
-    const apiError = data.error?.message ?? `HTTP ${response.status}`;
-    return Response.json({ error: apiError }, { status: response.status });
-  }
 
   const candidate = data.candidates?.[0];
   if (
@@ -309,29 +459,35 @@ export default async function handler(req: Request) {
     return Response.json({ error: 'Tch, I am not making study material out of inappropriate content.' }, { status: 400 });
   }
 
-  const text = candidate?.content?.parts?.[0]?.text;
-  if (!text) {
-    return Response.json({ error: 'Empty response from Gemini.' }, { status: 502 });
+  if (response.ok) {
+    const text = candidate?.content?.parts?.[0]?.text;
+    if (text) {
+      return formatParsedResponse(text, mode);
+    }
   }
 
-  try {
-    return Response.json(parseGeminiJson(text));
-  } catch {
-    if (mode === 'chat') {
-      const match = text.match(/"reply"\s*:\s*"([\s\S]*?)"\s*,\s*"isStudyTopic"\s*:\s*(true|false)/);
-      if (match) {
-        return Response.json({
-          reply: match[1].replace(/\\n/g, '\n').replace(/\\"/g, '"'),
-          isStudyTopic: match[2] === 'true',
-          isInappropriate: false,
-        });
-      }
-      return Response.json({
-        reply: text.replace(/\\n/g, '\n'),
-        isStudyTopic: false,
-        isInappropriate: false,
-      });
+  // Fallback to Groq when Gemini hits rate limits (429) or transient server errors (5xx)
+  const shouldFallback = response.status === 429 || response.status >= 500 || response.ok;
+  const hasImages = Boolean(image?.data || history.some((m) => m.image?.data));
+  const totalTextChars =
+    NINO_SYSTEM_PROMPT.length +
+    finalUserText.length +
+    history.reduce((sum, m) => sum + m.content.length + (m.pdf?.text.length ?? 0), 0);
+
+  // Keep under ~20,000 chars (~5,000 tokens) so Groq's 8,000 TPM free ceiling isn't exceeded
+  if (shouldFallback && groqKey && !hasImages && totalTextChars <= 20000) {
+    const groqResult = await callGroqFallback({
+      groqKey,
+      mode,
+      history,
+      finalUserText,
+    });
+
+    if (groqResult.ok) {
+      return formatParsedResponse(groqResult.text, mode);
     }
-    return Response.json({ error: 'Nino returned something unreadable. Try again.' }, { status: 502 });
   }
+
+  const apiError = data.error?.message ?? `HTTP ${response.status}`;
+  return Response.json({ error: apiError }, { status: response.ok ? 502 : response.status });
 }
