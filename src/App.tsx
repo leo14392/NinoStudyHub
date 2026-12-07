@@ -5,9 +5,9 @@ import ReactMarkdown from 'react-markdown';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import {
-  Ban, BookmarkPlus, Brain, Check, FileDown, FileText, Image as ImageIcon, Moon, NotebookText,
-  PanelLeftClose, PanelLeftOpen, Paperclip, Plus, Search, Send, ShieldAlert, Sparkles, Sun,
-  Trash2, Volume2, VolumeX, X,
+  Ban, BookmarkPlus, Brain, Calendar, Check, Clock, FileDown, FileText, Image as ImageIcon, Moon,
+  NotebookText, PanelLeftClose, PanelLeftOpen, Paperclip, Play, Plus, Search, Send, ShieldAlert,
+  Sparkles, Sun, Trash2, Volume2, VolumeX, X,
 } from 'lucide-react';
 import type { ChatSession, ImageAttachment, Message, PdfAttachment, StudyNote } from './types/study';
 import { askNino, generateFlashcards, generateQuiz } from './lib/api';
@@ -24,7 +24,17 @@ import ThinkingBubble from './components/ThinkingBubble';
 import SubtitleOverlay from './components/SubtitleOverlay';
 import PomodoroTimer from './components/PomodoroTimer';
 
-type Panel = 'chats' | 'notes' | 'memory';
+type Panel = 'chats' | 'notes' | 'memory' | 'scheduler';
+
+interface StudyTask {
+  id: string;
+  title: string;
+  date: string;
+  time?: string;
+  tag: 'Review' | 'Exam' | 'Quiz' | 'Deadline';
+  done: boolean;
+  createdAt: number;
+}
 
 interface WallpaperPreset {
   id: string;
@@ -98,6 +108,46 @@ function normalizeMath(md: string): string {
 
 const uid = () => crypto.randomUUID();
 
+function getLocalDateStr(d = new Date()): string {
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function getDueBadge(dateStr: string, done: boolean): { text: string; tone: string } {
+  if (done) {
+    return { text: 'Done', tone: 'text-slate-400 bg-slate-100 dark:bg-slate-800' };
+  }
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const target = new Date(`${dateStr}T00:00:00`);
+  const diffDays = Math.round((target.getTime() - today.getTime()) / 86400000);
+
+  if (diffDays < 0) {
+    return {
+      text: `${Math.abs(diffDays)}d overdue`,
+      tone: 'text-red-600 dark:text-red-300 bg-red-50 dark:bg-red-500/15',
+    };
+  }
+  if (diffDays === 0) {
+    return {
+      text: 'Today',
+      tone: 'text-pink-600 dark:text-pink-300 bg-pink-50 dark:bg-pink-500/15',
+    };
+  }
+  if (diffDays === 1) {
+    return {
+      text: 'Tomorrow',
+      tone: 'text-amber-600 dark:text-amber-300 bg-amber-50 dark:bg-amber-500/15',
+    };
+  }
+  return {
+    text: `In ${diffDays}d`,
+    tone: 'text-purple-600 dark:text-purple-300 bg-purple-50 dark:bg-purple-500/15',
+  };
+}
+
 function useLocalStorage<T>(key: string, initial: T) {
   const [value, setValue] = useState<T>(() => {
     try {
@@ -144,6 +194,7 @@ export default function App() {
   const [chats, setChats] = useLocalStorage<ChatSession[]>('chats', []);
   const [notes, setNotes] = useLocalStorage<StudyNote[]>('notes', []);
   const [memory, setMemory] = useLocalStorage<string>('memory', '');
+  const [schedule, setSchedule] = useLocalStorage<StudyTask[]>('schedule', []);
   const [dark, setDark] = useLocalStorage<boolean>('dark', false);
   const [bgImage, setBgImage] = useLocalStorage<string | null>('bgImage', null);
   const [bgOpacity, setBgOpacity] = useLocalStorage<number>('bgOpacity', 0.35);
@@ -152,6 +203,10 @@ export default function App() {
   const [query, setQuery] = useState('');
   const [searching, setSearching] = useState(false);
   const [input, setInput] = useState('');
+  const [schedTitle, setSchedTitle] = useState('');
+  const [schedDate, setSchedDate] = useState(() => getLocalDateStr());
+  const [schedTime, setSchedTime] = useState('');
+  const [schedTag, setSchedTag] = useState<StudyTask['tag']>('Review');
   const [attachedImage, setAttachedImage] = useState<ImageAttachment | null>(null);
   const [attachedPdf, setAttachedPdf] = useState<PdfAttachment | null>(null);
   const [extractingPdf, setExtractingPdf] = useState(false);
@@ -251,6 +306,18 @@ export default function App() {
     setDrawerOpen(false);
   };
 
+  const getContextMemory = () => {
+    const upcoming = [...schedule]
+      .filter((s) => !s.done)
+      .sort((a, b) => `${a.date} ${a.time ?? ''}`.localeCompare(`${b.date} ${b.time ?? ''}`))
+      .slice(0, 5)
+      .map((s) => `- [${s.tag}] ${s.title} (${s.date}${s.time ? ` ${s.time}` : ''})`)
+      .join('\n');
+
+    if (!upcoming) return memory;
+    return `${memory.trim()}\n\nUpcoming study schedule:\n${upcoming}`.trim();
+  };
+
   const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -296,8 +363,9 @@ export default function App() {
     image?: ImageAttachment | null,
     clearComposer = false,
     pdf?: PdfAttachment | null,
+    forceNewChat = false,
   ) => {
-    if (sendingRef.current || extractingPdf || active?.kicked) return;
+    if (sendingRef.current || extractingPdf || (!forceNewChat && active?.kicked)) return;
     const text = rawText.trim();
     if ((!text && !image && !pdf) || busy) return;
 
@@ -321,10 +389,10 @@ export default function App() {
       createdAt: now,
     };
 
-    const currentWarnings = active?.warnings ?? 0;
+    const currentWarnings = forceNewChat ? 0 : (active?.warnings ?? 0);
     const flaggedLocally = isInappropriateText(displayContent);
 
-    let chatId = activeId;
+    let chatId = forceNewChat ? null : activeId;
     if (!chatId) {
       chatId = uid();
       const defaultTitle = flaggedLocally
@@ -372,7 +440,7 @@ export default function App() {
       return;
     }
 
-    const history = active?.messages ?? [];
+    const history = forceNewChat ? [] : (active?.messages ?? []);
     setBusy(true);
     let reply: Message;
     let nextWarnings = currentWarnings;
@@ -403,7 +471,7 @@ export default function App() {
         const { reply: content, isStudyTopic, isInappropriate } = await askNino(
           displayContent,
           history,
-          memory,
+          getContextMemory(),
           image ?? undefined,
           pdf ?? undefined,
         );
@@ -446,6 +514,44 @@ export default function App() {
     void submitMessage(input, attachedImage, true, attachedPdf);
   };
 
+  const addScheduleTask = (e: FormEvent) => {
+    e.preventDefault();
+    const title = schedTitle.trim();
+    if (!title || !schedDate) return;
+    const item: StudyTask = {
+      id: uid(),
+      title,
+      date: schedDate,
+      ...(schedTime ? { time: schedTime } : {}),
+      tag: schedTag,
+      done: false,
+      createdAt: Date.now(),
+    };
+    setSchedule((prev) => [item, ...prev]);
+    setSchedTitle('');
+    setSchedTime('');
+  };
+
+  const toggleScheduleTask = (id: string) => {
+    setSchedule((prev) => prev.map((item) => (item.id === id ? { ...item, done: !item.done } : item)));
+  };
+
+  const deleteScheduleTask = (id: string) => {
+    setSchedule((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  const startScheduledStudy = (task: StudyTask) => {
+    setPanel('chats');
+    setDrawerOpen(false);
+    void submitMessage(
+      `Help me study for my scheduled ${task.tag.toLowerCase()}: "${task.title}" (scheduled for ${task.date}${task.time ? ` at ${task.time}` : ''}).`,
+      null,
+      false,
+      null,
+      true,
+    );
+  };
+
   const handleQuizFinish = (score: number, total: number, missed: MissedQuestion[]) => {
     const percentage = Math.round((score / total) * 100);
     if (percentage >= 80) {
@@ -471,7 +577,7 @@ export default function App() {
     const { reply } = await askNino(
       `Give a quick, 2–3 sentence in-character mini-explanation of why this flashcard concept works and include one fresh, concrete example (do not repeat the full lesson):\nFront: ${front}\nBack: ${back}`,
       history,
-      memory,
+      getContextMemory(),
     );
     return reply;
   };
@@ -522,7 +628,13 @@ export default function App() {
     { label: 'Earlier', items: filtered.filter((c) => !isToday(c.createdAt)) },
   ].filter((g) => g.items.length > 0);
 
-  const navBtn = (p: Panel, label: string, Icon: typeof Plus) => (
+  const pendingScheduleCount = schedule.filter((s) => !s.done).length;
+  const sortedSchedule = [...schedule].sort((a, b) => {
+    if (a.done !== b.done) return a.done ? 1 : -1;
+    return `${a.date} ${a.time ?? '99:99'}`.localeCompare(`${b.date} ${b.time ?? '99:99'}`);
+  });
+
+  const navBtn = (p: Panel, label: string, Icon: typeof Plus, badge?: number) => (
     <button
       type="button"
       onClick={() => { setPanel(p); setSearching(false); }}
@@ -532,7 +644,13 @@ export default function App() {
           : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800'
       }`}
     >
-      <Icon size={17} /> {label}
+      <Icon size={17} />
+      <span className="flex-1">{label}</span>
+      {badge !== undefined && badge > 0 && (
+        <span className="rounded-full bg-pink-500/15 text-pink-600 dark:text-pink-300 px-1.5 py-0.5 text-[11px] font-semibold tabular-nums">
+          {badge}
+        </span>
+      )}
     </button>
   );
 
@@ -573,6 +691,7 @@ export default function App() {
       </button>
       {navBtn('notes', 'Notes', NotebookText)}
       {navBtn('memory', 'Memory', Brain)}
+      {navBtn('scheduler', 'Scheduler', Calendar, pendingScheduleCount)}
 
       <div className="flex-1 overflow-y-auto mt-2 space-y-1.5">
         {panel === 'chats' && (
@@ -665,6 +784,131 @@ export default function App() {
               placeholder="e.g., BSIT student, reviewing databases and calculus..."
               className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900/90 p-2.5 text-sm outline-none focus:border-pink-400"
             />
+          </div>
+        )}
+        {panel === 'scheduler' && (
+          <div className="space-y-2.5">
+            <form
+              onSubmit={addScheduleTask}
+              className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900/90 p-2.5 space-y-2"
+            >
+              <input
+                value={schedTitle}
+                onChange={(e) => setSchedTitle(e.target.value)}
+                placeholder="Topic or exam..."
+                className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent px-2.5 py-1.5 text-xs outline-none focus:border-pink-400"
+              />
+              <div className="grid grid-cols-2 gap-1.5">
+                <input
+                  type="date"
+                  value={schedDate}
+                  onChange={(e) => setSchedDate(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent px-2 py-1 text-[11px] outline-none focus:border-pink-400"
+                />
+                <input
+                  type="time"
+                  value={schedTime}
+                  onChange={(e) => setSchedTime(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent px-2 py-1 text-[11px] outline-none focus:border-pink-400"
+                />
+              </div>
+              <div className="flex items-center gap-1.5">
+                <select
+                  value={schedTag}
+                  onChange={(e) => setSchedTag(e.target.value as StudyTask['tag'])}
+                  className="flex-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-[11px] outline-none focus:border-pink-400"
+                >
+                  <option value="Review">Review</option>
+                  <option value="Exam">Exam</option>
+                  <option value="Quiz">Quiz</option>
+                  <option value="Deadline">Deadline</option>
+                </select>
+                <button
+                  type="submit"
+                  disabled={!schedTitle.trim() || !schedDate}
+                  className="rounded-lg bg-pink-500 px-3 py-1 text-xs font-medium text-white hover:bg-pink-600 disabled:opacity-40 transition-colors"
+                >
+                  Add
+                </button>
+              </div>
+            </form>
+
+            {sortedSchedule.length === 0 ? (
+              <p className="px-1 text-xs text-slate-400">
+                No study sessions scheduled. Add an exam or topic above so Nino keeps you on track.
+              </p>
+            ) : (
+              <div className="space-y-1.5">
+                {sortedSchedule.map((item) => {
+                  const badge = getDueBadge(item.date, item.done);
+                  return (
+                    <div
+                      key={item.id}
+                      className={`rounded-xl border border-slate-200 dark:border-slate-700 bg-white/85 dark:bg-slate-900/85 p-2.5 space-y-1.5 transition-opacity ${
+                        item.done ? 'opacity-60' : ''
+                      }`}
+                    >
+                      <div className="flex items-start gap-2">
+                        <button
+                          type="button"
+                          aria-label={item.done ? 'Mark incomplete' : 'Mark complete'}
+                          onClick={() => toggleScheduleTask(item.id)}
+                          className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
+                            item.done
+                              ? 'border-emerald-500 bg-emerald-500 text-white'
+                              : 'border-slate-300 dark:border-slate-600 hover:border-pink-400'
+                          }`}
+                        >
+                          {item.done && <Check size={11} />}
+                        </button>
+                        <div className="min-w-0 flex-1">
+                          <p
+                            className={`text-xs font-medium leading-snug break-words ${
+                              item.done ? 'line-through text-slate-400' : 'text-slate-800 dark:text-slate-100'
+                            }`}
+                          >
+                            {item.title}
+                          </p>
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400">
+                            <span className="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 font-medium">
+                              {item.tag}
+                            </span>
+                            <span className="inline-flex items-center gap-0.5">
+                              <Clock size={10} />
+                              {item.date}
+                              {item.time ? ` · ${item.time}` : ''}
+                            </span>
+                            <span className={`rounded-full px-1.5 py-0.5 font-medium ${badge.tone}`}>
+                              {badge.text}
+                            </span>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          aria-label="Delete scheduled item"
+                          onClick={() => deleteScheduleTask(item.id)}
+                          className="p-0.5 text-slate-400 hover:text-pink-500 transition-colors"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+
+                      {!item.done && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => startScheduledStudy(item)}
+                          className="w-full inline-flex items-center justify-center gap-1 rounded-lg border border-pink-200 dark:border-pink-500/30 bg-pink-50/70 dark:bg-pink-500/10 py-1 text-[11px] font-medium text-pink-600 dark:text-pink-300 hover:bg-pink-100/80 dark:hover:bg-pink-500/20 disabled:opacity-50 transition-colors"
+                        >
+                          <Play size={10} />
+                          Study with Nino
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
       </div>
