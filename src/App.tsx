@@ -5,13 +5,15 @@ import ReactMarkdown from 'react-markdown';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import {
-  BookmarkPlus, Brain, Check, Image as ImageIcon, Moon, NotebookText, PanelLeftClose, PanelLeftOpen,
-  Paperclip, Plus, Search, Send, Sparkles, Sun, Trash2, Volume2, VolumeX, X,
+  Ban, BookmarkPlus, Brain, Check, FileText, Image as ImageIcon, Moon, NotebookText, PanelLeftClose,
+  PanelLeftOpen, Paperclip, Plus, Search, Send, ShieldAlert, Sparkles, Sun, Trash2, Volume2, VolumeX, X,
 } from 'lucide-react';
-import type { ChatSession, ImageAttachment, Message, StudyNote } from './types/study';
+import type { ChatSession, ImageAttachment, Message, PdfAttachment, StudyNote } from './types/study';
 import { askNino, generateFlashcards, generateQuiz } from './lib/api';
 import { isNinoMuted, playNinoVoice, setNinoMuted } from './utils/ninoAudio';
 import { compressImage } from './utils/compressImage';
+import { extractPdfText } from './utils/extractPdf';
+import { getNinoWarningReply, isInappropriateText } from './utils/moderation';
 import NinoAvatar from './components/NinoAvatar';
 import QuizCard from './components/QuizCard';
 import type { MissedQuestion } from './components/QuizCard';
@@ -101,7 +103,7 @@ function useLocalStorage<T>(key: string, initial: T) {
     try {
       localStorage.setItem(key, JSON.stringify(value));
     } catch {
-      // Ignore storage quota errors when many images are cached
+      // Ignore storage quota errors when many items are cached
     }
   }, [key, value]);
   return [value, setValue] as const;
@@ -143,6 +145,9 @@ export default function App() {
   const [searching, setSearching] = useState(false);
   const [input, setInput] = useState('');
   const [attachedImage, setAttachedImage] = useState<ImageAttachment | null>(null);
+  const [attachedPdf, setAttachedPdf] = useState<PdfAttachment | null>(null);
+  const [extractingPdf, setExtractingPdf] = useState(false);
+  const [attachError, setAttachError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
@@ -232,6 +237,8 @@ export default function App() {
   const newChat = () => {
     setActiveId(null);
     setAttachedImage(null);
+    setAttachedPdf(null);
+    setAttachError(null);
     setPanel('chats');
     setDrawerOpen(false);
   };
@@ -239,12 +246,22 @@ export default function App() {
   const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    setAttachError(null);
     try {
-      const compressed = await compressImage(file, 1024, 0.78);
-      setAttachedImage(compressed);
-    } catch {
-      // Ignore invalid image files
+      if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
+        setExtractingPdf(true);
+        const extracted = await extractPdfText(file);
+        setAttachedPdf(extracted);
+        setAttachedImage(null);
+      } else {
+        const compressed = await compressImage(file, 1024, 0.78);
+        setAttachedImage(compressed);
+        setAttachedPdf(null);
+      }
+    } catch (err) {
+      setAttachError(err instanceof Error ? err.message : 'Could not read that file.');
     } finally {
+      setExtractingPdf(false);
       e.target.value = '';
     }
   };
@@ -256,42 +273,60 @@ export default function App() {
     const file = imageItem?.getAsFile();
     if (!file) return;
     e.preventDefault();
+    setAttachError(null);
     try {
       const compressed = await compressImage(file, 1024, 0.78);
       setAttachedImage(compressed);
+      setAttachedPdf(null);
     } catch {
       // Ignore invalid clipboard image
     }
   };
 
-  const submitMessage = async (rawText: string, image?: ImageAttachment | null, clearComposer = false) => {
-    if (sendingRef.current) return;
+  const submitMessage = async (
+    rawText: string,
+    image?: ImageAttachment | null,
+    clearComposer = false,
+    pdf?: PdfAttachment | null,
+  ) => {
+    if (sendingRef.current || extractingPdf || active?.kicked) return;
     const text = rawText.trim();
-    if ((!text && !image) || busy) return;
+    if ((!text && !image && !pdf) || busy) return;
 
     sendingRef.current = true;
     if (clearComposer) {
       setInput('');
       setAttachedImage(null);
+      setAttachedPdf(null);
+      setAttachError(null);
     }
 
     const now = Date.now();
-    const displayContent = text || "Explain what's in this image.";
+    const displayContent =
+      text || (pdf ? `Summarize and explain "${pdf.name}".` : "Explain what's in this image.");
     const userMsg: Message = {
       id: uid(),
       role: 'user',
       content: displayContent,
       ...(image ? { image } : {}),
+      ...(pdf ? { pdf } : {}),
       createdAt: now,
     };
-    const history = active?.messages ?? [];
+
+    const currentWarnings = active?.warnings ?? 0;
+    const flaggedLocally = isInappropriateText(displayContent);
+
     let chatId = activeId;
     if (!chatId) {
       chatId = uid();
+      const defaultTitle = flaggedLocally
+        ? 'Study session'
+        : text || (pdf ? pdf.name.replace(/\.pdf$/i, '') : 'Image study');
       const session: ChatSession = {
         id: chatId,
-        title: (text || 'Image study').slice(0, 40),
+        title: defaultTitle.slice(0, 40),
         messages: [userMsg],
+        warnings: 0,
         createdAt: now,
         updatedAt: now,
       };
@@ -304,8 +339,36 @@ export default function App() {
       updateChat(chatId, (c) => ({ ...c, messages: [...c.messages, userMsg], updatedAt: now }));
     }
     const targetId = chatId;
+
+    // Strike 1 or Strike 2 via instant local filter (zero API tokens spent)
+    if (flaggedLocally) {
+      const nextWarnings = currentWarnings + 1;
+      const shouldKick = nextWarnings >= 2;
+      playNinoVoice(shouldKick ? 'hmph' : 'wrong');
+      const warningMsg: Message = {
+        id: uid(),
+        role: 'nino',
+        content: getNinoWarningReply(shouldKick ? 2 : 1),
+        createdAt: Date.now(),
+        isWarning: true,
+      };
+      updateChat(targetId, (c) => ({
+        ...c,
+        messages: [...c.messages, warningMsg],
+        warnings: nextWarnings,
+        kicked: shouldKick,
+        updatedAt: Date.now(),
+      }));
+      sendingRef.current = false;
+      return;
+    }
+
+    const history = active?.messages ?? [];
     setBusy(true);
     let reply: Message;
+    let nextWarnings = currentWarnings;
+    let shouldKick = false;
+
     try {
       const studyAction = !image ? parseStudyAction(displayContent) : null;
       if (studyAction?.kind === 'quiz') {
@@ -328,14 +391,29 @@ export default function App() {
           flashcards: cards,
         };
       } else {
-        const { reply: content, isStudyTopic } = await askNino(
+        const { reply: content, isStudyTopic, isInappropriate } = await askNino(
           displayContent,
           history,
           memory,
           image ?? undefined,
+          pdf ?? undefined,
         );
-        reply = { id: uid(), role: 'nino', content, createdAt: Date.now(), isStudyTopic };
-        if (isStudyTopic) playNinoVoice('intro');
+
+        if (isInappropriate) {
+          nextWarnings = currentWarnings + 1;
+          shouldKick = nextWarnings >= 2;
+          playNinoVoice(shouldKick ? 'hmph' : 'wrong');
+          reply = {
+            id: uid(),
+            role: 'nino',
+            content: shouldKick ? getNinoWarningReply(2) : content,
+            createdAt: Date.now(),
+            isWarning: true,
+          };
+        } else {
+          reply = { id: uid(), role: 'nino', content, createdAt: Date.now(), isStudyTopic };
+          if (isStudyTopic) playNinoVoice('intro');
+        }
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'unknown error';
@@ -343,13 +421,20 @@ export default function App() {
     } finally {
       sendingRef.current = false;
     }
-    updateChat(targetId, (c) => ({ ...c, messages: [...c.messages, reply], updatedAt: now }));
+
+    updateChat(targetId, (c) => ({
+      ...c,
+      messages: [...c.messages, reply],
+      warnings: nextWarnings,
+      kicked: shouldKick || c.kicked,
+      updatedAt: Date.now(),
+    }));
     setBusy(false);
   };
 
   const send = (e: FormEvent) => {
     e.preventDefault();
-    void submitMessage(input, attachedImage, true);
+    void submitMessage(input, attachedImage, true, attachedPdf);
   };
 
   const handleQuizFinish = (score: number, total: number, missed: MissedQuestion[]) => {
@@ -373,7 +458,7 @@ export default function App() {
   };
 
   const generate = async (kind: 'quiz' | 'flashcards', messageId: string) => {
-    if (!active || generating[messageId]) return;
+    if (!active || active.kicked || generating[messageId]) return;
     const chatId = active.id;
     const upTo = active.messages.findIndex((m) => m.id === messageId);
     const lesson = active.messages.slice(0, upTo + 1);
@@ -487,7 +572,8 @@ export default function App() {
                       c.id === activeId ? 'bg-pink-50 text-pink-600 font-medium dark:bg-pink-500/15 dark:text-pink-300' : 'hover:bg-slate-200/60 dark:hover:bg-slate-800'
                     }`}
                   >
-                    <span className="truncate flex-1">{c.title}</span>
+                    {c.kicked && <Ban size={13} className="shrink-0 text-red-500" />}
+                    <span className={`truncate flex-1 ${c.kicked ? 'text-slate-400 line-through' : ''}`}>{c.title}</span>
                     <button
                       type="button"
                       aria-label="Delete chat"
@@ -542,8 +628,69 @@ export default function App() {
     </div>
   );
 
-  const inputBar = (
+  const inputBar = active?.kicked ? (
+    <div className="flex flex-col sm:flex-row items-center justify-between gap-3 rounded-2xl border border-red-300/80 dark:border-red-500/35 bg-red-50/95 dark:bg-red-950/75 backdrop-blur-md px-4 py-3 shadow-sm">
+      <div className="flex items-center gap-2.5 text-xs sm:text-sm text-red-700 dark:text-red-200">
+        <Ban size={18} className="shrink-0 text-red-500" />
+        <span>
+          <strong>Session locked.</strong> Nino kicked you out for ignoring her warning.
+        </span>
+      </div>
+      <button
+        type="button"
+        onClick={newChat}
+        className="shrink-0 rounded-full bg-pink-500 px-4 py-1.5 text-xs sm:text-sm font-medium text-white hover:bg-pink-600 transition-colors"
+      >
+        Start New Chat
+      </button>
+    </div>
+  ) : (
     <div className="space-y-2">
+      {attachError && (
+        <div className="inline-flex items-center gap-2 rounded-xl border border-red-200 dark:border-red-500/30 bg-red-50/90 dark:bg-red-500/15 backdrop-blur-sm px-3 py-1.5 text-xs text-red-600 dark:text-red-300">
+          <span>{attachError}</span>
+          <button
+            type="button"
+            aria-label="Dismiss error"
+            onClick={() => setAttachError(null)}
+            className="rounded-full p-0.5 hover:bg-red-200/60 dark:hover:bg-red-500/20"
+          >
+            <X size={12} />
+          </button>
+        </div>
+      )}
+
+      {extractingPdf && (
+        <div className="inline-flex items-center gap-2 rounded-xl border border-purple-200 dark:border-purple-500/30 bg-purple-50/90 dark:bg-purple-500/15 backdrop-blur-sm px-3 py-1.5 text-xs text-purple-700 dark:text-purple-300">
+          <FileText size={14} className="animate-pulse" />
+          <span>Reading PDF pages...</span>
+        </div>
+      )}
+
+      {attachedPdf && (
+        <div className="inline-flex items-center gap-2.5 rounded-xl border border-purple-200 dark:border-purple-500/30 bg-purple-50/90 dark:bg-purple-500/15 backdrop-blur-sm p-2 pr-2.5 max-w-full">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-purple-500/15 text-purple-600 dark:text-purple-300">
+            <FileText size={18} />
+          </div>
+          <div className="min-w-0 text-xs">
+            <p className="truncate font-medium text-slate-800 dark:text-slate-200">{attachedPdf.name}</p>
+            <p className="text-slate-500 dark:text-slate-400">
+              {attachedPdf.truncated
+                ? `Pages 1–${attachedPdf.extractedPages} of ${attachedPdf.pageCount} loaded`
+                : `${attachedPdf.pageCount} ${attachedPdf.pageCount === 1 ? 'page' : 'pages'} ready`}
+            </p>
+          </div>
+          <button
+            type="button"
+            aria-label="Remove PDF"
+            onClick={() => setAttachedPdf(null)}
+            className="ml-1 shrink-0 rounded-full p-1 text-slate-500 hover:bg-purple-200/60 dark:hover:bg-purple-500/20 hover:text-purple-600 transition-colors"
+          >
+            <X size={13} />
+          </button>
+        </div>
+      )}
+
       {attachedImage && (
         <div className="inline-flex items-center gap-2 rounded-xl border border-pink-200 dark:border-pink-500/30 bg-pink-50/90 dark:bg-pink-500/15 backdrop-blur-sm p-1.5 pr-2.5">
           <img
@@ -573,15 +720,15 @@ export default function App() {
         <input
           ref={fileInputRef}
           type="file"
-          accept="image/*"
+          accept="image/*,.pdf,application/pdf"
           onChange={(e) => void handleFileChange(e)}
           className="hidden"
         />
         <button
           type="button"
-          aria-label="Attach image"
-          title="Upload or paste an image"
-          disabled={busy}
+          aria-label="Attach PDF or image"
+          title="Upload a PDF or image, or paste a screenshot"
+          disabled={busy || extractingPdf}
           onClick={() => fileInputRef.current?.click()}
           className="rounded-full p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-pink-500 disabled:opacity-40 transition-colors"
         >
@@ -591,13 +738,19 @@ export default function App() {
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onPaste={(e) => void handlePaste(e)}
-          placeholder={attachedImage ? 'Ask about this image...' : 'Ask anything or paste an image'}
+          placeholder={
+            attachedPdf
+              ? 'Ask Nino to summarize, explain, or quiz this PDF...'
+              : attachedImage
+                ? 'Ask about this image...'
+                : 'Ask anything, attach a PDF, or paste an image'
+          }
           className="flex-1 min-w-0 bg-transparent text-sm md:text-base outline-none"
         />
         <button
           type="submit"
           aria-label="Send"
-          disabled={busy || (!input.trim() && !attachedImage)}
+          disabled={busy || extractingPdf || (!input.trim() && !attachedImage && !attachedPdf)}
           className="rounded-full bg-pink-500 p-2 text-white hover:bg-pink-600 disabled:opacity-40 transition-colors"
         >
           <Send size={16} />
@@ -653,6 +806,16 @@ export default function App() {
             <Sparkles size={13} />
             <span>Nino</span>
           </button>
+
+          {active && (active.warnings ?? 0) > 0 && !active.kicked && (
+            <span
+              title="Nino warned you. One more inappropriate message and you're kicked out!"
+              className="hidden sm:inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-300/80 dark:border-amber-500/35 bg-amber-50/90 dark:bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300"
+            >
+              <ShieldAlert size={12} />
+              Warning 1/2
+            </span>
+          )}
 
           <div className="ml-auto flex items-center gap-0.5 sm:gap-1.5 shrink-0">
             <PomodoroTimer />
@@ -797,7 +960,7 @@ export default function App() {
                 What do you want to learn? Don't make me wait.
               </h1>
               <p className="text-sm md:text-base text-slate-700 dark:text-slate-200 [text-shadow:0_1px_2px_rgba(255,255,255,0.95)] dark:[text-shadow:0_1px_3px_rgba(2,6,23,0.95)]">
-                Ask a topic, paste notes or formulas, or attach a screenshot for quizzes and flashcards.
+                Ask a topic, upload a PDF handout, or paste notes and screenshots for quizzes and flashcards.
               </p>
             </div>
             <div className="w-full max-w-2xl md:max-w-3xl mt-1">{inputBar}</div>
@@ -810,6 +973,15 @@ export default function App() {
                   if (m.role === 'user') {
                     return (
                       <div key={m.id} className="flex flex-col items-end gap-2">
+                        {m.pdf && (
+                          <div className="inline-flex items-center gap-2 rounded-xl border border-purple-200 dark:border-purple-500/30 bg-white/90 dark:bg-slate-900/90 px-3 py-1.5 text-xs text-slate-700 dark:text-slate-200 shadow-xs max-w-[75%]">
+                            <FileText size={15} className="shrink-0 text-purple-500" />
+                            <span className="truncate font-medium">{m.pdf.name}</span>
+                            <span className="shrink-0 text-slate-400">
+                              ({m.pdf.truncated ? `1–${m.pdf.extractedPages}/${m.pdf.pageCount}p` : `${m.pdf.pageCount}p`})
+                            </span>
+                          </div>
+                        )}
                         {m.image && (
                           <img
                             src={m.image.previewUrl ?? `data:${m.image.mimeType};base64,${m.image.data}`}
@@ -828,24 +1000,28 @@ export default function App() {
                       <div className="min-w-0 flex-1 space-y-2.5">
                         <div
                           className={`text-sm md:text-base leading-6 md:leading-7 break-words space-y-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_ul]:list-disc [&_ul]:pl-5 [&_blockquote]:border-l-2 [&_blockquote]:border-purple-400 [&_blockquote]:pl-3 [&_code]:bg-slate-100/90 dark:[&_code]:bg-slate-800/90 [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:rounded [&_pre]:overflow-x-auto [&_pre]:bg-slate-100/90 dark:[&_pre]:bg-slate-800/90 [&_pre]:p-3 [&_pre]:rounded ${
-                            resolvedBg
-                              ? '[text-shadow:0_1px_2px_rgba(255,255,255,0.95)] dark:[text-shadow:0_1px_3px_rgba(2,6,23,0.95)]'
-                              : ''
+                            m.isWarning
+                              ? 'rounded-2xl border border-amber-300/90 dark:border-amber-500/40 bg-amber-50/90 dark:bg-amber-950/50 px-4 py-3 text-slate-900 dark:text-amber-100'
+                              : resolvedBg
+                                ? '[text-shadow:0_1px_2px_rgba(255,255,255,0.95)] dark:[text-shadow:0_1px_3px_rgba(2,6,23,0.95)]'
+                                : ''
                           }`}
                         >
                           <ReactMarkdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]}>
                             {normalizeMath(m.content)}
                           </ReactMarkdown>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => saveNote(m)}
-                          disabled={saved}
-                          className="inline-flex items-center gap-1.5 rounded-full border border-purple-200 dark:border-purple-500/30 bg-white/85 dark:bg-slate-900/85 px-3 py-1 text-xs md:text-sm font-medium text-purple-600 dark:text-purple-300 hover:bg-purple-50 dark:hover:bg-purple-500/10 hover:text-pink-500 disabled:opacity-50 transition-colors"
-                        >
-                          <BookmarkPlus size={14} /> {saved ? 'Saved' : 'Save as Note'}
-                        </button>
-                        {m.isStudyTopic && (!m.quiz || !m.flashcards) && (
+                        {!m.isWarning && (
+                          <button
+                            type="button"
+                            onClick={() => saveNote(m)}
+                            disabled={saved}
+                            className="inline-flex items-center gap-1.5 rounded-full border border-purple-200 dark:border-purple-500/30 bg-white/85 dark:bg-slate-900/85 px-3 py-1 text-xs md:text-sm font-medium text-purple-600 dark:text-purple-300 hover:bg-purple-50 dark:hover:bg-purple-500/10 hover:text-pink-500 disabled:opacity-50 transition-colors"
+                          >
+                            <BookmarkPlus size={14} /> {saved ? 'Saved' : 'Save as Note'}
+                          </button>
+                        )}
+                        {m.isStudyTopic && !active?.kicked && (!m.quiz || !m.flashcards) && (
                           <div className="flex flex-wrap gap-2">
                             {!m.quiz && (
                               <button

@@ -36,7 +36,8 @@ ADAPTIVE CONVERSATION & TEACHING STYLE:
 5. **Casual Banter & Personalization:**
 - For casual greetings or off-topic remarks: keep it brief (1-3 sentences) and push them back to studying.
   - If student background/goals are provided below, subtly tailor examples and difficulty to fit their level without explicitly mentioning stored memory.
-  - GROUNDING RULE: Never invent numbers, quotes, or claims the user never said (e.g., do not make up fake question counts to exaggerate). If the user asks for a quiz or flashcards in chat, tell them to click the "Create quiz" or "Create flashcards" button below your lesson instead of writing out quiz questions in plain text.
+  - BOUNDARY & MODERATION RULE: If the user asks about sexually explicit/NSFW content, illegal acts, violence, self-harm, cyberattacks, cheating/harassment, or abusive slurs, refuse firmly in character, warn them sharply that you will kick them out of the session if they keep bringing inappropriate topics, and set "isInappropriate" to true. Do NOT flag legitimate academic subjects (such as history, biology, literature, or defensive cybersecurity concepts).
+  - GROUNDING RULE: Never invent numbers, quotes, or claims the user never said (e.g., do not make up fake question counts to exaggerate). When a PDF document is attached in the conversation, base your summaries, explanations, quizzes, and flashcards directly on its contents. If the user asks for a quiz or flashcards in chat without specifying a count, tell them to click the "Create quiz" or "Create flashcards" button below your lesson instead of writing out quiz questions in plain text.
   - FORMATTING RULE: Never use bare "$" signs for money/currency (write "USD 5,000" or "5,000 dollars" instead) so Markdown math rendering does not mistake prices for LaTeX equations.
   - MATH DELIMITER RULE: Every inline math expression MUST have BOTH an opening and closing single dollar sign with no spaces inside (e.g., $\frac{ds}{dt}$ or $a$ to $b$), and every display equation MUST have BOTH an opening and closing double dollar sign (e.g., $$\int_{a}^{b} v(t)\,dt$$). Never write a closing $ or $$ without its matching opening delimiter.
 `;
@@ -48,27 +49,43 @@ interface ImagePayload {
   mimeType: string;
 }
 
+interface PdfPayload {
+  name: string;
+  pageCount: number;
+  extractedPages: number;
+  text: string;
+  truncated?: boolean;
+}
+
 type GeminiPart =
   | { text: string }
   | { inlineData: { data: string; mimeType: string } };
+
+function formatPdfBlock(pdf: PdfPayload): string {
+  const scope = pdf.truncated
+    ? `pages 1–${pdf.extractedPages} of ${pdf.pageCount}, truncated for length`
+    : `${pdf.pageCount} ${pdf.pageCount === 1 ? 'page' : 'pages'}`;
+  return `[Attached PDF: ${pdf.name} (${scope})]\n${pdf.text}\n[End of PDF: ${pdf.name}]`;
+}
 
 function getModeInstructions(mode: Mode, count: number): string {
   switch (mode) {
     case 'chat':
       return [
-        'Return a JSON object with "reply" and "isStudyTopic".',
+        'Return a JSON object with "reply", "isStudyTopic", and "isInappropriate".',
         'Format "reply" in clean Markdown (use **bold**, bullet lists, inline code, and $math$ / $$math$$ only when the topic actually calls for equations).',
-        'Set "isStudyTopic" to true ONLY when you are delivering a full study lesson or substantial new concept breakdown (including uploaded study notes, slides, diagrams, or practice problems). Set it to false for greetings, banter, Quick Check answer grading, quiz reviews, or brief clarifying follow-ups.',
+        'Set "isStudyTopic" to true ONLY when you are delivering a full study lesson, PDF summary/breakdown, or substantial new concept explanation (including uploaded PDFs, study notes, slides, diagrams, or practice problems). Set it to false for greetings, banter, warnings, Quick Check answer grading, quiz reviews, or brief clarifying follow-ups.',
+        'Set "isInappropriate" to true ONLY if the user asks about NSFW/explicit content, illegal/harmful activities, violence, self-harm, or uses abusive/harassing language; otherwise set it to false.',
       ].join('\n');
     case 'quiz':
       return [
-        `Using the lesson (and any attached study images or requested topic) from the conversation above, generate a JSON object with a "quiz" array of exactly ${count} multiple-choice questions.`,
-        'Keep the questions faithful to the actual subject discussed—do not turn non-math topics into math quizzes.',
+        `Using the lesson (and any attached PDF documents, study images, or requested topic) from the conversation above, generate a JSON object with a "quiz" array of exactly ${count} multiple-choice questions.`,
+        'Keep the questions faithful to the actual subject or PDF discussed—do not turn non-math topics into math quizzes.',
         'Each item must have "question", "options" (exactly 4 strings with no A/B/C/D prefixes), "answerIndex" (0-based integer), and "explanation" (clear in-character Nino explanation).',
       ].join('\n');
     case 'flashcards':
       return [
-        `Using the lesson (and any attached study images or requested topic) from the conversation above, generate a JSON object with a "flashcards" array of exactly ${count} concise, high-yield cards.`,
+        `Using the lesson (and any attached PDF documents, study images, or requested topic) from the conversation above, generate a JSON object with a "flashcards" array of exactly ${count} concise, high-yield cards.`,
         'Each item must have "front" and "back".',
       ].join('\n');
   }
@@ -80,8 +97,9 @@ const MODE_SCHEMAS: Record<Mode, Record<string, unknown>> = {
     properties: {
       reply: { type: 'STRING' },
       isStudyTopic: { type: 'BOOLEAN' },
+      isInappropriate: { type: 'BOOLEAN' },
     },
-    required: ['reply', 'isStudyTopic'],
+    required: ['reply', 'isStudyTopic', 'isInappropriate'],
   },
   quiz: {
     type: 'OBJECT',
@@ -124,9 +142,10 @@ const MODE_SCHEMAS: Record<Mode, Record<string, unknown>> = {
 interface Body {
   mode?: Mode;
   prompt: string;
-  history?: { role: string; content: string; image?: ImagePayload }[];
+  history?: { role: string; content: string; image?: ImagePayload; pdf?: PdfPayload }[];
   memory?: string;
   image?: ImagePayload;
+  pdf?: PdfPayload;
   count?: number;
 }
 
@@ -170,7 +189,7 @@ export default async function handler(req: Request) {
   }
 
   const body = (await req.json()) as Body;
-  const { prompt, history = [], memory, image } = body;
+  const { prompt, history = [], memory, image, pdf } = body;
   const mode: Mode = body.mode && body.mode in MODE_SCHEMAS ? body.mode : 'chat';
   const count =
     typeof body.count === 'number' && Number.isFinite(body.count)
@@ -189,7 +208,8 @@ export default async function handler(req: Request) {
     if (m.image?.data && m.image?.mimeType) {
       parts.push({ inlineData: { data: m.image.data, mimeType: m.image.mimeType } });
     }
-    parts.push({ text: m.content });
+    const textBody = m.pdf?.text ? `${formatPdfBlock(m.pdf)}\n\n${m.content}` : m.content;
+    parts.push({ text: textBody });
     return {
       role: m.role === 'assistant' || m.role === 'nino' ? 'model' : 'user',
       parts,
@@ -200,9 +220,13 @@ export default async function handler(req: Request) {
   if (image?.data && image?.mimeType) {
     finalParts.push({ inlineData: { data: image.data, mimeType: image.mimeType } });
   }
-  const userRequest = prompt?.trim() || (image ? "Explain what's in this image." : '');
+  const userRequest =
+    prompt?.trim() ||
+    (pdf ? `Summarize and explain "${pdf.name}".` : image ? "Explain what's in this image." : '');
+  const pdfSection = pdf?.text ? `\n\n${formatPdfBlock(pdf)}` : '';
+
   finalParts.push({
-    text: `${getModeInstructions(mode, count)}${memoryNote}\n\nUser request: ${userRequest}`,
+    text: `${getModeInstructions(mode, count)}${memoryNote}${pdfSection}\n\nUser request: ${userRequest}`,
   });
 
   const contents = [
@@ -229,7 +253,11 @@ export default async function handler(req: Request) {
   });
 
   const data = (await response.json()) as {
-    candidates?: { content?: { parts?: { text?: string }[] } }[];
+    candidates?: {
+      finishReason?: string;
+      content?: { parts?: { text?: string }[] };
+    }[];
+    promptFeedback?: { blockReason?: string };
     error?: { message?: string };
   };
 
@@ -238,7 +266,24 @@ export default async function handler(req: Request) {
     return Response.json({ error: apiError }, { status: response.status });
   }
 
-  const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+  const candidate = data.candidates?.[0];
+  if (
+    data.promptFeedback?.blockReason ||
+    candidate?.finishReason === 'SAFETY' ||
+    candidate?.finishReason === 'PROHIBITED_CONTENT'
+  ) {
+    if (mode === 'chat') {
+      return Response.json({
+        reply:
+          "Excuse me?! What kind of inappropriate nonsense is that?! Drop it right now—this is your warning. Keep bringing garbage into my study session and I'm kicking you out!",
+        isStudyTopic: false,
+        isInappropriate: true,
+      });
+    }
+    return Response.json({ error: 'Tch, I am not making study material out of inappropriate content.' }, { status: 400 });
+  }
+
+  const text = candidate?.content?.parts?.[0]?.text;
   if (!text) {
     return Response.json({ error: 'Empty response from Gemini.' }, { status: 502 });
   }
@@ -252,11 +297,13 @@ export default async function handler(req: Request) {
         return Response.json({
           reply: match[1].replace(/\\n/g, '\n').replace(/\\"/g, '"'),
           isStudyTopic: match[2] === 'true',
+          isInappropriate: false,
         });
       }
       return Response.json({
         reply: text.replace(/\\n/g, '\n'),
         isStudyTopic: false,
+        isInappropriate: false,
       });
     }
     return Response.json({ error: 'Nino returned something unreadable. Try again.' }, { status: 502 });

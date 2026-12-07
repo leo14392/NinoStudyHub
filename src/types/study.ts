@@ -6,6 +6,14 @@ export interface ImageAttachment {
   previewUrl?: string;
 }
 
+export interface PdfAttachment {
+  name: string;
+  pageCount: number;
+  extractedPages: number;
+  text: string;
+  truncated?: boolean;
+}
+
 export interface QuizQuestion {
   question: string;
   options: string[];
@@ -23,8 +31,10 @@ export interface Message {
   role: 'user' | 'nino';
   content: string;
   image?: ImageAttachment;
+  pdf?: PdfAttachment;
   createdAt: number;
   isStudyTopic?: boolean;
+  isWarning?: boolean;
   quiz?: QuizQuestion[];
   flashcards?: Flashcard[];
 }
@@ -33,6 +43,8 @@ export interface ChatSession {
   id: string;
   title: string;
   messages: Message[];
+  warnings?: number;
+  kicked?: boolean;
   createdAt: number;
   updatedAt: number;
 }

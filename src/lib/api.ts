@@ -1,4 +1,4 @@
-import type { Flashcard, ImageAttachment, Message, QuizQuestion } from '../types/study';
+import type { Flashcard, ImageAttachment, Message, PdfAttachment, QuizQuestion } from '../types/study';
 
 async function post(body: object): Promise<Record<string, unknown>> {
   const res = await fetch('/api/chat', {
@@ -6,8 +6,11 @@ async function post(body: object): Promise<Record<string, unknown>> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data?.error ?? `Request failed (${res.status})`);
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok) {
+    const errMsg = typeof data.error === 'string' ? data.error : `Request failed (${res.status})`;
+    throw new Error(errMsg);
+  }
   return data;
 }
 
@@ -19,6 +22,7 @@ const toHistory = (messages: Message[]) =>
     role: m.role === 'nino' ? 'assistant' : 'user',
     content: m.content,
     ...(m.image ? { image: stripPreview(m.image) } : {}),
+    ...(m.pdf ? { pdf: m.pdf } : {}),
   }));
 
 export async function askNino(
@@ -26,15 +30,21 @@ export async function askNino(
   history: Message[],
   memory: string,
   image?: ImageAttachment,
-): Promise<{ reply: string; isStudyTopic: boolean }> {
+  pdf?: PdfAttachment,
+): Promise<{ reply: string; isStudyTopic: boolean; isInappropriate: boolean }> {
   const data = await post({
     mode: 'chat',
     prompt,
     memory,
     history: toHistory(history),
     ...(image ? { image: stripPreview(image) } : {}),
+    ...(pdf ? { pdf } : {}),
   });
-  return { reply: String(data.reply ?? ''), isStudyTopic: data.isStudyTopic === true };
+  return {
+    reply: String(data.reply ?? ''),
+    isStudyTopic: data.isStudyTopic === true,
+    isInappropriate: data.isInappropriate === true,
+  };
 }
 
 export async function generateQuiz(lesson: Message[], count = 10): Promise<QuizQuestion[]> {
