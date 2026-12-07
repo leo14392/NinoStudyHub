@@ -4,7 +4,7 @@ An interactive AI study companion featuring Nino Nakano (*The Quintessential Qui
 
 ## Features
 
-- **In-Character AI Tutoring:** Powered by Google Gemini (`gemini-3.5-flash-lite`) via a Vercel Edge endpoint (`api/chat.ts`), delivering structured lesson breakdowns, guided practice checks, and targeted follow-up explanations.
+- **In-Character AI Tutoring:** Powered by Google Gemini via a Vercel Edge endpoint (`api/chat.ts`), delivering structured lesson breakdowns, guided practice checks, and targeted follow-up explanations.
 - **PDF & Image Study Support:** Extract and analyze multi-page PDF handouts or attach and paste screenshots directly into the chat composer.
 - **Interactive Quizzes & Flashcards:** Generate structured Multiple Choice, True/False, and Identification quizzes with automatic mistake reviews, alongside interactive flip-card decks.
 - **Notes & Direct PDF Export:** Save formatted lessons, quizzes, and flashcards to local notes, or download chatter-free study reviewers directly as `.pdf` files via `jsPDF`.
