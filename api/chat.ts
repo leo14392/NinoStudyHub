@@ -79,9 +79,14 @@ function getModeInstructions(mode: Mode, count: number): string {
       ].join('\n');
     case 'quiz':
       return [
-        `Using the lesson (and any attached PDF documents, study images, or requested topic) from the conversation above, generate a JSON object with a "quiz" array of exactly ${count} multiple-choice questions.`,
+        `Using the lesson (and any attached PDF documents, study images, or requested topic) from the conversation above, generate a JSON object with a "quiz" array of exactly ${count} exam-style questions.`,
         'Keep the questions faithful to the actual subject or PDF discussed—do not turn non-math topics into math quizzes.',
-        'Each item must have "question", "options" (exactly 4 strings with no A/B/C/D prefixes), "answerIndex" (0-based integer), and "explanation" (clear in-character Nino explanation).',
+        'If the user requested a specific format (e.g., identification-only, true/false-only, or multiple-choice-only), follow that format; otherwise mix roughly 50% "mcq", 25% "tf", and 25% "identification".',
+        'Rules per "type":',
+        '- "mcq": "options" MUST have 4 distinct strings (no A/B/C/D prefixes), "answerIndex" is 0–3, "answerText" equals options[answerIndex], "acceptableAnswers" is [].',
+        '- "tf": "options" MUST be ["True", "False"], "answerIndex" is 0 (True) or 1 (False), "answerText" is "True" or "False", "acceptableAnswers" is [].',
+        '- "identification": a concise 1–4 word term/concept answer. "options" MUST be [], "answerIndex" MUST be -1, "answerText" is the exact canonical answer, and "acceptableAnswers" lists 1–3 valid synonyms or spelling variants.',
+        'Every item must include a clear, in-character Nino "explanation".',
       ].join('\n');
     case 'flashcards':
       return [
@@ -109,12 +114,23 @@ const MODE_SCHEMAS: Record<Mode, Record<string, unknown>> = {
         items: {
           type: 'OBJECT',
           properties: {
+            type: { type: 'STRING', enum: ['mcq', 'tf', 'identification'] },
             question: { type: 'STRING' },
             options: { type: 'ARRAY', items: { type: 'STRING' } },
             answerIndex: { type: 'INTEGER' },
+            answerText: { type: 'STRING' },
+            acceptableAnswers: { type: 'ARRAY', items: { type: 'STRING' } },
             explanation: { type: 'STRING' },
           },
-          required: ['question', 'options', 'answerIndex', 'explanation'],
+          required: [
+            'type',
+            'question',
+            'options',
+            'answerIndex',
+            'answerText',
+            'acceptableAnswers',
+            'explanation',
+          ],
         },
       },
     },

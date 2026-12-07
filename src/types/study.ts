@@ -14,10 +14,15 @@ export interface PdfAttachment {
   truncated?: boolean;
 }
 
+export type QuizQuestionType = 'mcq' | 'tf' | 'identification';
+
 export interface QuizQuestion {
+  type?: QuizQuestionType;
   question: string;
   options: string[];
   answerIndex: number;
+  answerText?: string;
+  acceptableAnswers?: string[];
   explanation: string;
 }
 

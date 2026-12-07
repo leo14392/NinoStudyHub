@@ -5,8 +5,9 @@ import ReactMarkdown from 'react-markdown';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import {
-  Ban, BookmarkPlus, Brain, Check, FileText, Image as ImageIcon, Moon, NotebookText, PanelLeftClose,
-  PanelLeftOpen, Paperclip, Plus, Search, Send, ShieldAlert, Sparkles, Sun, Trash2, Volume2, VolumeX, X,
+  Ban, BookmarkPlus, Brain, Check, Download, FileText, Image as ImageIcon, Moon, NotebookText,
+  PanelLeftClose, PanelLeftOpen, Paperclip, Plus, Printer, Search, Send, ShieldAlert, Sparkles, Sun,
+  Trash2, Volume2, VolumeX, X,
 } from 'lucide-react';
 import type { ChatSession, ImageAttachment, Message, PdfAttachment, StudyNote } from './types/study';
 import { askNino, generateFlashcards, generateQuiz } from './lib/api';
@@ -14,6 +15,7 @@ import { isNinoMuted, playNinoVoice, setNinoMuted } from './utils/ninoAudio';
 import { compressImage } from './utils/compressImage';
 import { extractPdfText } from './utils/extractPdf';
 import { getNinoWarningReply, isInappropriateText } from './utils/moderation';
+import { downloadMarkdown, formatLessonReviewer, printStudyMaterial } from './utils/exportStudy';
 import NinoAvatar from './components/NinoAvatar';
 import QuizCard from './components/QuizCard';
 import type { MissedQuestion } from './components/QuizCard';
@@ -54,6 +56,12 @@ const WALLPAPER_PRESETS: WallpaperPreset[] = [
       'radial-gradient(circle at 20% 25%, rgba(251, 113, 133, 0.5), transparent 48%), radial-gradient(circle at 80% 78%, rgba(251, 191, 36, 0.35), transparent 52%), linear-gradient(135deg, #ffe4e6 0%, #fdf2f8 50%, #fef3c7 100%)',
   },
 ];
+
+const QUICK_STUDY_CHIPS = [
+  'Summarize key points',
+  'Explain simpler',
+  'Give a harder example',
+] as const;
 
 function resolveWallpaper(bg: string | null): string | undefined {
   if (!bg) return undefined;
@@ -123,13 +131,18 @@ function parseStudyAction(text: string): { kind: 'quiz' | 'flashcards'; count: n
     return { kind: 'flashcards', count };
   }
   if (
-    /(?:\bquiz\b|\btest me\b|\bquiz me\b|\bmake it \d+\s*(?:questions?|items?)\b|\b\d+\s*[- ]?(?:question|item)\s*(?:quiz|test)\b)/i.test(
+    /(?:\bquiz\b|\btest me\b|\bquiz me\b|\bidentification\b|\btrue\s*(?:or|\/)\s*false\b|\bmake it \d+\s*(?:questions?|items?)\b|\b\d+\s*[- ]?(?:question|item)\s*(?:quiz|test)\b)/i.test(
       text,
     )
   ) {
     return { kind: 'quiz', count };
   }
   return null;
+}
+
+function getMessageTitle(content: string, fallback = 'Nino Study Reviewer'): string {
+  const firstLine = content.replace(/[#*>`_]/g, '').trim().split('\n')[0]?.slice(0, 48);
+  return firstLine || fallback;
 }
 
 export default function App() {
@@ -340,7 +353,6 @@ export default function App() {
     }
     const targetId = chatId;
 
-    // Strike 1 or Strike 2 via instant local filter (zero API tokens spent)
     if (flaggedLocally) {
       const nextWarnings = currentWarnings + 1;
       const shouldKick = nextWarnings >= 2;
@@ -481,8 +493,19 @@ export default function App() {
   const saveNote = (m: Message) => {
     const id = `note-${m.id}`;
     if (notes.some((n) => n.id === id)) return;
-    const title = m.content.replace(/[#*>`_]/g, '').trim().split('\n')[0].slice(0, 40) || 'Note';
-    setNotes((ns) => [{ id, title, content: m.content, sourceChatId: activeId ?? undefined, createdAt: Date.now() }, ...ns]);
+    const title = getMessageTitle(m.content, 'Note');
+    const fullContent = formatLessonReviewer(title, m.content, m.quiz, m.flashcards);
+    setNotes((ns) => [{ id, title, content: fullContent, sourceChatId: activeId ?? undefined, createdAt: Date.now() }, ...ns]);
+  };
+
+  const exportReply = (m: Message, format: 'md' | 'pdf') => {
+    const title = getMessageTitle(m.content, active?.title ?? 'Nino Study Reviewer');
+    const reviewerMd = formatLessonReviewer(title, m.content, m.quiz, m.flashcards);
+    if (format === 'md') {
+      downloadMarkdown(title, reviewerMd);
+    } else {
+      printStudyMaterial(title, reviewerMd);
+    }
   };
 
   const deleteChat = (id: string) => {
@@ -594,15 +617,45 @@ export default function App() {
           ) : (
             notes.map((n) => (
               <details key={n.id} className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-900/80 p-2 text-sm">
-                <summary className="flex items-center gap-2 cursor-pointer">
+                <summary className="flex items-center gap-1.5 cursor-pointer">
                   <span className="truncate flex-1">{n.title}</span>
                   <button
                     type="button"
-                    aria-label="Delete note"
-                    onClick={() => setNotes((ns) => ns.filter((x) => x.id !== n.id))}
-                    className="text-slate-400 hover:text-pink-500"
+                    aria-label="Download Markdown"
+                    title="Export as Markdown (.md)"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      downloadMarkdown(n.title, n.content);
+                    }}
+                    className="p-0.5 text-slate-400 hover:text-pink-500"
                   >
-                    <Trash2 size={14} />
+                    <Download size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Print or save PDF"
+                    title="Print / Save as PDF"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      printStudyMaterial(n.title, n.content);
+                    }}
+                    className="p-0.5 text-slate-400 hover:text-purple-500"
+                  >
+                    <Printer size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Delete note"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setNotes((ns) => ns.filter((x) => x.id !== n.id));
+                    }}
+                    className="p-0.5 text-slate-400 hover:text-pink-500"
+                  >
+                    <Trash2 size={13} />
                   </button>
                 </summary>
                 <div className="mt-2 space-y-1.5 text-xs leading-relaxed [&_ol]:list-decimal [&_ol]:pl-4 [&_ul]:list-disc [&_ul]:pl-4">
@@ -994,6 +1047,12 @@ export default function App() {
                     );
                   }
                   const saved = notes.some((n) => n.id === `note-${m.id}`);
+                  const showStudyChips =
+                    !m.isWarning &&
+                    !active?.kicked &&
+                    !busy &&
+                    (m.isStudyTopic || m.content.length > 140);
+
                   return (
                     <div key={m.id} className="flex gap-3">
                       <NinoAvatar size="sm" onClick={() => playNinoVoice('hmph')} />
@@ -1011,16 +1070,36 @@ export default function App() {
                             {normalizeMath(m.content)}
                           </ReactMarkdown>
                         </div>
+
                         {!m.isWarning && (
-                          <button
-                            type="button"
-                            onClick={() => saveNote(m)}
-                            disabled={saved}
-                            className="inline-flex items-center gap-1.5 rounded-full border border-purple-200 dark:border-purple-500/30 bg-white/85 dark:bg-slate-900/85 px-3 py-1 text-xs md:text-sm font-medium text-purple-600 dark:text-purple-300 hover:bg-purple-50 dark:hover:bg-purple-500/10 hover:text-pink-500 disabled:opacity-50 transition-colors"
-                          >
-                            <BookmarkPlus size={14} /> {saved ? 'Saved' : 'Save as Note'}
-                          </button>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => saveNote(m)}
+                              disabled={saved}
+                              className="inline-flex items-center gap-1.5 rounded-full border border-purple-200 dark:border-purple-500/30 bg-white/85 dark:bg-slate-900/85 px-3 py-1 text-xs md:text-sm font-medium text-purple-600 dark:text-purple-300 hover:bg-purple-50 dark:hover:bg-purple-500/10 hover:text-pink-500 disabled:opacity-50 transition-colors"
+                            >
+                              <BookmarkPlus size={14} /> {saved ? 'Saved' : 'Save as Note'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => exportReply(m, 'md')}
+                              title="Download reviewer as Markdown (.md)"
+                              className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 dark:border-slate-700 bg-white/85 dark:bg-slate-900/85 px-3 py-1 text-xs md:text-sm font-medium text-slate-600 dark:text-slate-300 hover:border-pink-300 hover:text-pink-500 transition-colors"
+                            >
+                              <Download size={13} /> Export .md
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => exportReply(m, 'pdf')}
+                              title="Open print preview to save as PDF"
+                              className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 dark:border-slate-700 bg-white/85 dark:bg-slate-900/85 px-3 py-1 text-xs md:text-sm font-medium text-slate-600 dark:text-slate-300 hover:border-purple-300 hover:text-purple-600 dark:hover:text-purple-300 transition-colors"
+                            >
+                              <Printer size={13} /> Print / PDF
+                            </button>
+                          </div>
                         )}
+
                         {m.isStudyTopic && !active?.kicked && (!m.quiz || !m.flashcards) && (
                           <div className="flex flex-wrap gap-2">
                             {!m.quiz && (
@@ -1045,6 +1124,22 @@ export default function App() {
                             )}
                           </div>
                         )}
+
+                        {showStudyChips && (
+                          <div className="flex flex-wrap gap-1.5 pt-0.5">
+                            {QUICK_STUDY_CHIPS.map((chip) => (
+                              <button
+                                key={chip}
+                                type="button"
+                                onClick={() => void submitMessage(chip)}
+                                className="rounded-full border border-slate-200/90 dark:border-slate-700/90 bg-slate-50/90 dark:bg-slate-800/80 px-3 py-1 text-xs text-slate-600 dark:text-slate-300 hover:border-pink-300 hover:bg-pink-50/80 hover:text-pink-600 dark:hover:border-pink-500/40 dark:hover:bg-pink-500/15 dark:hover:text-pink-300 transition-colors"
+                              >
+                                {chip}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+
                         {genErrors[m.id] && <p className="text-xs md:text-sm text-red-500">Tch, that failed: {genErrors[m.id]}</p>}
                         {m.quiz && m.quiz.length > 0 && (
                           <QuizCard
