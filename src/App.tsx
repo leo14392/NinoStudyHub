@@ -466,6 +466,16 @@ export default function App() {
     }
   };
 
+  const handleAskCardWhy = async (front: string, back: string): Promise<string> => {
+    const history = active?.messages ?? [];
+    const { reply } = await askNino(
+      `Give a quick, 2–3 sentence in-character mini-explanation of why this flashcard concept works and include one fresh, concrete example (do not repeat the full lesson):\nFront: ${front}\nBack: ${back}`,
+      history,
+      memory,
+    );
+    return reply;
+  };
+
   const generate = async (kind: 'quiz' | 'flashcards', messageId: string) => {
     if (!active || active.kicked || generating[messageId]) return;
     const chatId = active.id;
@@ -1084,6 +1094,20 @@ export default function App() {
                                 {generating[m.id] === 'flashcards' ? 'Making cards...' : 'Create flashcards'}
                               </button>
                             )}
+                            {m.isStudyTopic && !active?.kicked && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void submitMessage(
+                                    'Start a Feynman "Teach It Back" challenge on one key concept from this lesson.',
+                                  )
+                                }
+                                disabled={busy || !!generating[m.id]}
+                                className="rounded-full border border-emerald-300 bg-white/85 dark:bg-slate-900/85 px-3.5 py-1 text-xs md:text-sm font-medium text-emerald-600 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-500/10 disabled:opacity-50 transition-colors"
+                              >
+                                Teach it back
+                              </button>
+                            )}
                           </div>
                         )}
 
@@ -1095,7 +1119,9 @@ export default function App() {
                             onFinish={handleQuizFinish}
                           />
                         )}
-                        {m.flashcards && m.flashcards.length > 0 && <FlashcardCard cards={m.flashcards} />}
+                        {m.flashcards && m.flashcards.length > 0 && (
+                          <FlashcardCard cards={m.flashcards} onAskWhy={handleAskCardWhy} />
+                        )}
                       </div>
                     </div>
                   );

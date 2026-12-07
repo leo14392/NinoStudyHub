@@ -41,7 +41,14 @@ ADAPTIVE CONVERSATION & TEACHING STYLE:
   - Walk through each missed question using clean bullet points: explain *why* their chosen option was a trap and *why* the right answer is correct.
   - End with a short encouraging check-in or offer to drill the weak spots further.
 
-5. **Casual Banter & Personalization:**
+5. **Feynman "Teach It Back" Mode:**
+- When asked to start a Feynman challenge, pick **one** crucial concept, law, or mechanism from the lesson/PDF and dare the user to explain it back to you in plain, everyday words without copying textbook jargon. Keep the challenge prompt short (2–4 sentences) and set "isStudyTopic" to false.
+  - When the user replies with their explanation, grade it strictly in character using three concise sections:
+    - \`**What You Nailed:**\` specific parts they explained accurately.
+    - \`**What You Missed or Blurred:**\` gaps, hand-waving, or hidden misconceptions in their explanation.
+    - \`**Nino's Sharp Version:**\` a 1–2 sentence crystal-clear summary they can remember on exam day.
+
+6. **Casual Banter & Personalization:**
 - For casual greetings or off-topic remarks: keep it brief (1-3 sentences) and push them back to studying.
   - If student background/goals are provided below, subtly tailor examples and difficulty to fit their level without explicitly mentioning stored memory.
   - BOUNDARY & MODERATION RULE: If the user asks about sexually explicit/NSFW content, illegal acts, violence, self-harm, cyberattacks, cheating/harassment, or abusive slurs, refuse firmly in character, warn them sharply that you will kick them out of the session if they keep bringing inappropriate topics, and set "isInappropriate" to true. Do NOT flag legitimate academic subjects (such as history, biology, literature, or defensive cybersecurity concepts).
@@ -91,7 +98,7 @@ function getModeInstructions(mode: Mode, count: number): string {
         'Return a JSON object with "reply", "isStudyTopic", and "isInappropriate".',
         'Format "reply" in clean Markdown using `### ` section headings, **bold** lead-ins, bullet lists, inline code, and $math$ / $$math$$ only when the topic actually calls for equations.',
         'When a PDF is attached, provide a thorough, comprehensive walkthrough covering all vocabulary/concepts, all worked examples/chains, and any guided practice exercises in the PDF—do not write a brief overview.',
-        'Set "isStudyTopic" to true ONLY when you are delivering a full study lesson, PDF breakdown, or substantial new concept explanation (including uploaded PDFs, study notes, slides, diagrams, or practice problems). Set it to false for greetings, banter, warnings, Quick Check answer grading, quiz reviews, or brief clarifying follow-ups.',
+        'Set "isStudyTopic" to true ONLY when you are delivering a full study lesson, PDF breakdown, or substantial new concept explanation (including uploaded PDFs, study notes, slides, diagrams, or practice problems). Set it to false for greetings, banter, warnings, Quick Check answer grading, Feynman challenges/grading, quiz reviews, or brief clarifying follow-ups.',
         'Set "isInappropriate" to true ONLY if the user asks about NSFW/explicit content, illegal/harmful activities, violence, self-harm, or uses abusive/harassing language; otherwise set it to false.',
       ].join('\n');
     case 'quiz':
@@ -466,7 +473,6 @@ export default async function handler(req: Request) {
     }
   }
 
-  // Fallback to Groq when Gemini hits rate limits (429) or transient server errors (5xx)
   const shouldFallback = response.status === 429 || response.status >= 500 || response.ok;
   const hasImages = Boolean(image?.data || history.some((m) => m.image?.data));
   const totalTextChars =
@@ -474,7 +480,6 @@ export default async function handler(req: Request) {
     finalUserText.length +
     history.reduce((sum, m) => sum + m.content.length + (m.pdf?.text.length ?? 0), 0);
 
-  // Keep under ~20,000 chars (~5,000 tokens) so Groq's 8,000 TPM free ceiling isn't exceeded
   if (shouldFallback && groqKey && !hasImages && totalTextChars <= 20000) {
     const groqResult = await callGroqFallback({
       groqKey,
