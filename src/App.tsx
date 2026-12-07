@@ -67,26 +67,31 @@ function resolveWallpaper(bg: string | null): string | undefined {
 }
 
 function normalizeMath(md: string): string {
-  let out = md.replace(/\x0d?ightarrow/g, '→');
-  out = out.replace(/\$\s+(\S)/g, '$$$1').replace(/(\S)\s+\$/g, '$1$$');
-  out = out.replace(/(\$(?:[^$\n]+)\$)/g, (seg) => seg.replace(/\s*->\s*/g, ' \\to '));
-  out = out.replace(
-    /(^|[^\n$])(\\(?:int|sum|prod|lim|frac|sqrt|left|begin)\b[^\n$]+?)\$\$/g,
-    (_, prefix, expr) => `${prefix}$$${expr.trim()}$$`,
-  );
-  out = out.replace(
-    /(^|[\s:(])(\\(?:frac|lim|int|sum|sqrt|Delta|theta|alpha|beta|pi|infty|cdot|times|le|ge|neq|approx)\b[^$\n]+?)\$/g,
-    (_, prefix, expr) => `${prefix}$${expr.trim()}$`,
-  );
+  const out = md
+    .replace(/\x0d?ightarrow/g, '→')
+    .replace(/\\\[([\s\S]*?)\\\]/g, (_, expr: string) => `$$${expr.trim()}$$`)
+    .replace(/\\\(([\s\S]*?)\\\)/g, (_, expr: string) => `$${expr.trim()}$`)
+    .replace(/\$\$([^$]+?)\$\$/g, (_, expr: string) => `$$${expr.trim()}$$`)
+    .replace(/(?<!\$)\$([^$\n]+?)\$(?!\$)/g, (_, expr: string) => {
+      const cleaned = expr.trim().replace(/\s*->\s*/g, ' \\to ');
+      return `$${cleaned}$`;
+    });
+
   return out
     .split('\n')
     .map((line) => {
       const withoutDisplay = line.replace(/\$\$/g, '');
-      const singleCount = (withoutDisplay.match(/\$/g) || []).length;
-      if (singleCount % 2 === 1) {
-        return line.replace(/(?<!\$)\$(?!\$)/g, '\\$');
-      }
-      return line;
+      const singleCount = (withoutDisplay.match(/(?<!\\)\$/g) || []).length;
+      if (singleCount % 2 === 0) return line;
+
+      const repaired = line.replace(
+        /(^|[\s:(])(\\(?:frac|lim|int|sum|prod|sqrt|Delta|theta|alpha|beta|pi|infty|cdot|times|le|ge|neq|approx)\b[^$\n]+?)\$/g,
+        (_, prefix: string, expr: string) => `${prefix}$${expr.trim()}$`,
+      );
+      const afterCount = (repaired.replace(/\$\$/g, '').match(/(?<!\\)\$/g) || []).length;
+      return afterCount % 2 === 1
+        ? repaired.replace(/(?<!\\)\$(?!\$)/g, '\\$')
+        : repaired;
     })
     .join('\n');
 }
