@@ -5,8 +5,8 @@ import ReactMarkdown from 'react-markdown';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import {
-  Ban, BookmarkPlus, Brain, Check, Download, FileText, Image as ImageIcon, Moon, NotebookText,
-  PanelLeftClose, PanelLeftOpen, Paperclip, Plus, Printer, Search, Send, ShieldAlert, Sparkles, Sun,
+  Ban, BookmarkPlus, Brain, Check, FileDown, FileText, Image as ImageIcon, Moon, NotebookText,
+  PanelLeftClose, PanelLeftOpen, Paperclip, Plus, Search, Send, ShieldAlert, Sparkles, Sun,
   Trash2, Volume2, VolumeX, X,
 } from 'lucide-react';
 import type { ChatSession, ImageAttachment, Message, PdfAttachment, StudyNote } from './types/study';
@@ -15,7 +15,7 @@ import { isNinoMuted, playNinoVoice, setNinoMuted } from './utils/ninoAudio';
 import { compressImage } from './utils/compressImage';
 import { extractPdfText } from './utils/extractPdf';
 import { getNinoWarningReply, isInappropriateText } from './utils/moderation';
-import { downloadMarkdown, formatLessonReviewer, printStudyMaterial } from './utils/exportStudy';
+import { formatLessonReviewer, getCleanStudyTitle, saveStudyPdf } from './utils/exportStudy';
 import NinoAvatar from './components/NinoAvatar';
 import QuizCard from './components/QuizCard';
 import type { MissedQuestion } from './components/QuizCard';
@@ -57,12 +57,6 @@ const WALLPAPER_PRESETS: WallpaperPreset[] = [
   },
 ];
 
-const QUICK_STUDY_CHIPS = [
-  'Summarize key points',
-  'Explain simpler',
-  'Give a harder example',
-] as const;
-
 function resolveWallpaper(bg: string | null): string | undefined {
   if (!bg) return undefined;
   const preset = WALLPAPER_PRESETS.find((p) => p.id === bg);
@@ -73,7 +67,8 @@ function resolveWallpaper(bg: string | null): string | undefined {
 }
 
 function normalizeMath(md: string): string {
-  let out = md.replace(/\$\s+(\S)/g, '$$$1').replace(/(\S)\s+\$/g, '$1$$');
+  let out = md.replace(/\x0d?ightarrow/g, '→');
+  out = out.replace(/\$\s+(\S)/g, '$$$1').replace(/(\S)\s+\$/g, '$1$$');
   out = out.replace(/(\$(?:[^$\n]+)\$)/g, (seg) => seg.replace(/\s*->\s*/g, ' \\to '));
   out = out.replace(
     /(^|[^\n$])(\\(?:int|sum|prod|lim|frac|sqrt|left|begin)\b[^\n$]+?)\$\$/g,
@@ -138,11 +133,6 @@ function parseStudyAction(text: string): { kind: 'quiz' | 'flashcards'; count: n
     return { kind: 'quiz', count };
   }
   return null;
-}
-
-function getMessageTitle(content: string, fallback = 'Nino Study Reviewer'): string {
-  const firstLine = content.replace(/[#*>`_]/g, '').trim().split('\n')[0]?.slice(0, 48);
-  return firstLine || fallback;
 }
 
 export default function App() {
@@ -334,7 +324,9 @@ export default function App() {
       chatId = uid();
       const defaultTitle = flaggedLocally
         ? 'Study session'
-        : text || (pdf ? pdf.name.replace(/\.pdf$/i, '') : 'Image study');
+        : pdf
+          ? pdf.name.replace(/\.pdf$/i, '')
+          : text || 'Image study';
       const session: ChatSession = {
         id: chatId,
         title: defaultTitle.slice(0, 40),
@@ -493,19 +485,15 @@ export default function App() {
   const saveNote = (m: Message) => {
     const id = `note-${m.id}`;
     if (notes.some((n) => n.id === id)) return;
-    const title = getMessageTitle(m.content, 'Note');
+    const title = getCleanStudyTitle(m.content, active?.title);
     const fullContent = formatLessonReviewer(title, m.content, m.quiz, m.flashcards);
     setNotes((ns) => [{ id, title, content: fullContent, sourceChatId: activeId ?? undefined, createdAt: Date.now() }, ...ns]);
   };
 
-  const exportReply = (m: Message, format: 'md' | 'pdf') => {
-    const title = getMessageTitle(m.content, active?.title ?? 'Nino Study Reviewer');
+  const downloadPdf = (m: Message) => {
+    const title = getCleanStudyTitle(m.content, active?.title);
     const reviewerMd = formatLessonReviewer(title, m.content, m.quiz, m.flashcards);
-    if (format === 'md') {
-      downloadMarkdown(title, reviewerMd);
-    } else {
-      printStudyMaterial(title, reviewerMd);
-    }
+    saveStudyPdf(title, reviewerMd);
   };
 
   const deleteChat = (id: string) => {
@@ -621,29 +609,16 @@ export default function App() {
                   <span className="truncate flex-1">{n.title}</span>
                   <button
                     type="button"
-                    aria-label="Download Markdown"
-                    title="Export as Markdown (.md)"
+                    aria-label="Save as PDF"
+                    title="Save as PDF"
                     onClick={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
-                      downloadMarkdown(n.title, n.content);
-                    }}
-                    className="p-0.5 text-slate-400 hover:text-pink-500"
-                  >
-                    <Download size={13} />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Print or save PDF"
-                    title="Print / Save as PDF"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      printStudyMaterial(n.title, n.content);
+                      saveStudyPdf(n.title, n.content);
                     }}
                     className="p-0.5 text-slate-400 hover:text-purple-500"
                   >
-                    <Printer size={13} />
+                    <FileDown size={13} />
                   </button>
                   <button
                     type="button"
@@ -1047,11 +1022,6 @@ export default function App() {
                     );
                   }
                   const saved = notes.some((n) => n.id === `note-${m.id}`);
-                  const showStudyChips =
-                    !m.isWarning &&
-                    !active?.kicked &&
-                    !busy &&
-                    (m.isStudyTopic || m.content.length > 140);
 
                   return (
                     <div key={m.id} className="flex gap-3">
@@ -1083,60 +1053,32 @@ export default function App() {
                             </button>
                             <button
                               type="button"
-                              onClick={() => exportReply(m, 'md')}
-                              title="Download reviewer as Markdown (.md)"
-                              className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 dark:border-slate-700 bg-white/85 dark:bg-slate-900/85 px-3 py-1 text-xs md:text-sm font-medium text-slate-600 dark:text-slate-300 hover:border-pink-300 hover:text-pink-500 transition-colors"
-                            >
-                              <Download size={13} /> Export .md
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => exportReply(m, 'pdf')}
-                              title="Open print preview to save as PDF"
+                              onClick={() => downloadPdf(m)}
+                              title="Download reviewer as PDF"
                               className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 dark:border-slate-700 bg-white/85 dark:bg-slate-900/85 px-3 py-1 text-xs md:text-sm font-medium text-slate-600 dark:text-slate-300 hover:border-purple-300 hover:text-purple-600 dark:hover:text-purple-300 transition-colors"
                             >
-                              <Printer size={13} /> Print / PDF
+                              <FileDown size={13} /> Save as PDF
                             </button>
-                          </div>
-                        )}
-
-                        {m.isStudyTopic && !active?.kicked && (!m.quiz || !m.flashcards) && (
-                          <div className="flex flex-wrap gap-2">
-                            {!m.quiz && (
+                            {m.isStudyTopic && !active?.kicked && !m.quiz && (
                               <button
                                 type="button"
                                 onClick={() => void generate('quiz', m.id)}
                                 disabled={!!generating[m.id]}
-                                className="rounded-full border border-pink-300 bg-white/85 dark:bg-slate-900/85 px-4 py-1.5 text-sm font-medium text-pink-600 hover:bg-pink-50 dark:hover:bg-pink-500/10 disabled:opacity-50 transition-colors"
+                                className="rounded-full border border-pink-300 bg-white/85 dark:bg-slate-900/85 px-3.5 py-1 text-xs md:text-sm font-medium text-pink-600 hover:bg-pink-50 dark:hover:bg-pink-500/10 disabled:opacity-50 transition-colors"
                               >
                                 {generating[m.id] === 'quiz' ? 'Writing quiz...' : 'Create quiz'}
                               </button>
                             )}
-                            {!m.flashcards && (
+                            {m.isStudyTopic && !active?.kicked && !m.flashcards && (
                               <button
                                 type="button"
                                 onClick={() => void generate('flashcards', m.id)}
                                 disabled={!!generating[m.id]}
-                                className="rounded-full border border-purple-300 bg-white/85 dark:bg-slate-900/85 px-4 py-1.5 text-sm font-medium text-purple-600 hover:bg-purple-50 dark:hover:bg-purple-500/10 disabled:opacity-50 transition-colors"
+                                className="rounded-full border border-purple-300 bg-white/85 dark:bg-slate-900/85 px-3.5 py-1 text-xs md:text-sm font-medium text-purple-600 hover:bg-purple-50 dark:hover:bg-purple-500/10 disabled:opacity-50 transition-colors"
                               >
                                 {generating[m.id] === 'flashcards' ? 'Making cards...' : 'Create flashcards'}
                               </button>
                             )}
-                          </div>
-                        )}
-
-                        {showStudyChips && (
-                          <div className="flex flex-wrap gap-1.5 pt-0.5">
-                            {QUICK_STUDY_CHIPS.map((chip) => (
-                              <button
-                                key={chip}
-                                type="button"
-                                onClick={() => void submitMessage(chip)}
-                                className="rounded-full border border-slate-200/90 dark:border-slate-700/90 bg-slate-50/90 dark:bg-slate-800/80 px-3 py-1 text-xs text-slate-600 dark:text-slate-300 hover:border-pink-300 hover:bg-pink-50/80 hover:text-pink-600 dark:hover:border-pink-500/40 dark:hover:bg-pink-500/15 dark:hover:text-pink-300 transition-colors"
-                              >
-                                {chip}
-                              </button>
-                            ))}
                           </div>
                         )}
 

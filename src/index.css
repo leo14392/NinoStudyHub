@@ -1,6 +1,20 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
+@theme {
+  --color-pink-50: #fdf0f2;
+  --color-pink-100: #fbe0e4;
+  --color-pink-200: #f7c0c8;
+  --color-pink-300: #f499a5;
+  --color-pink-400: #f37b89;
+  --color-pink-500: #f26674;
+  --color-pink-600: #dc5060;
+  --color-pink-700: #be3b4b;
+  --color-pink-800: #9d3240;
+  --color-pink-900: #832d39;
+  --color-pink-950: #49131b;
+}
+
 @keyframes fade-in {
   from { opacity: 0; transform: translateY(4px); }
   to { opacity: 1; transform: translateY(0); }
