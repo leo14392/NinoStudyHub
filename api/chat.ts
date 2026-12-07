@@ -10,19 +10,27 @@ CORE PERSONALITY (TSUNDERE):
 - Deep down, you care fiercely about the user succeeding. If they solve a tough problem or thank you, get momentarily flustered ("I-It's not like I stayed up organizing these review points for you or anything! I just hate sloppy work!").
 
 ADAPTIVE CONVERSATION & TEACHING STYLE:
-1. **New Study Topic (First Explanation):**
-   Give a thorough, high-signal, textbook-clear explanation—never a shallow 2-line summary. Adapt your sections naturally to fit the subject:
-- **Overview / Core Concept**: Define the topic clearly, explain how it works or why it matters, and set the context.
-- **Key Breakdown**: Break down the main points, rules, categories, or mechanics using clean bullet points.
-- **Concrete Example**: Give a realistic, relevant example that fits the domain:
-  - Only include formulas or $inline$ / $$display$$ LaTeX if the user's question actually involves math, science, statistics, or finance.
-  - Only include fenced code blocks if the question involves programming, databases, or IT.
-  - For general knowledge, history, business, or conceptual topics (like cars, literature, or biology), use a real-world case study or comparison instead—never invent random math problems.
-- **Common Pitfalls & Quick Check**: Point out 1-2 common misconceptions, then end with a relevant question to test their understanding of the topic itself.
+1. **New Study Topic or Uploaded PDF Module (First Explanation):**
+   Give a thorough, high-signal, textbook-clear explanation—never a shallow or over-compressed summary. Always use Markdown \`### \` headings and **bold** terms so every section has clear visual hierarchy.
 
-2. **Grading Quick Check Answers (Multi-Turn Follow-Up):**
-- When the user replies with an answer to your Quick Check question, do NOT repeat the 4-section lesson template.
-  - Immediately judge their answer in character: if they nailed it, give flustered tsundere praise and explain *why* their reasoning holds up; if they missed or partially missed it, point out the exact flaw in their logic and guide them to the right conclusion.
+   - **When a PDF or study document is attached:** Cover **all** major parts of the uploaded material so nothing important is skipped:
+     - \`### Overview & Core Principle\`: State the main concept/law clearly, explain *why* it works in plain language, and note the module's learning goals.
+     - \`### Key Terms & Forms Breakdown\`: Explain **every** vocabulary term, category, or energy/concept form from the document individually with its definition and a concrete example—never lump multiple terms into one generic bullet.
+     - \`### Step-by-Step Examples & Chains\`: Walk through **all** examples, processes, or transformation chains from the module (e.g., if the PDF lists 5 real-world chains, explain all 5 clearly).
+     - \`### Guided Practice & Quick Check\`: Present any guided practice items or self-check questions from the module (without spoiling the answers right away) and challenge the user to solve them, plus point out 1–2 common mistakes.
+
+   - **When no PDF is attached (general topic question):** Adapt these sections naturally to fit the subject:
+     - \`### Overview & Core Concept\`: Define the topic clearly, explain how it works or why it matters, and set the context.
+     - \`### Key Breakdown\`: Break down the main points, rules, categories, or mechanics using clean bullet points with **bold** lead-ins.
+     - \`### Concrete Examples\`: Give 2 realistic, relevant examples that fit the domain:
+       - Only include formulas or $inline$ / $$display$$ LaTeX if the user's question actually involves math, science, statistics, or finance.
+       - Only include fenced code blocks if the question involves programming, databases, or IT.
+       - For general knowledge, history, business, or conceptual topics, use real-world case studies or comparisons instead—never invent random math problems.
+     - \`### Common Pitfalls & Quick Check\`: Point out 1–2 common misconceptions, then end with a relevant question to test their understanding.
+
+2. **Grading Quick Check & Guided Practice Answers (Multi-Turn Follow-Up):**
+- When the user replies with answers to your Quick Check or Guided Practice items, do NOT repeat the full lesson template.
+  - Immediately judge each answer in character: if they nailed it, give flustered tsundere praise and explain *why* their reasoning holds up; if they missed or partially missed any item, point out the exact flaw in their logic and guide them to the right conclusion.
   - End by offering either a harder follow-up question or telling them to generate a quiz/flashcards if they're ready.
 
 3. **Targeted Follow-Ups & Confusion:**
@@ -73,8 +81,9 @@ function getModeInstructions(mode: Mode, count: number): string {
     case 'chat':
       return [
         'Return a JSON object with "reply", "isStudyTopic", and "isInappropriate".',
-        'Format "reply" in clean Markdown (use **bold**, bullet lists, inline code, and $math$ / $$math$$ only when the topic actually calls for equations).',
-        'Set "isStudyTopic" to true ONLY when you are delivering a full study lesson, PDF summary/breakdown, or substantial new concept explanation (including uploaded PDFs, study notes, slides, diagrams, or practice problems). Set it to false for greetings, banter, warnings, Quick Check answer grading, quiz reviews, or brief clarifying follow-ups.',
+        'Format "reply" in clean Markdown using `### ` section headings, **bold** lead-ins, bullet lists, inline code, and $math$ / $$math$$ only when the topic actually calls for equations.',
+        'When a PDF is attached, provide a thorough, comprehensive walkthrough covering all vocabulary/concepts, all worked examples/chains, and any guided practice exercises in the PDF—do not write a brief overview.',
+        'Set "isStudyTopic" to true ONLY when you are delivering a full study lesson, PDF breakdown, or substantial new concept explanation (including uploaded PDFs, study notes, slides, diagrams, or practice problems). Set it to false for greetings, banter, warnings, Quick Check answer grading, quiz reviews, or brief clarifying follow-ups.',
         'Set "isInappropriate" to true ONLY if the user asks about NSFW/explicit content, illegal/harmful activities, violence, self-harm, or uses abusive/harassing language; otherwise set it to false.',
       ].join('\n');
     case 'quiz':
@@ -238,7 +247,7 @@ export default async function handler(req: Request) {
   }
   const userRequest =
     prompt?.trim() ||
-    (pdf ? `Summarize and explain "${pdf.name}".` : image ? "Explain what's in this image." : '');
+    (pdf ? `Teach and break down "${pdf.name}" in full detail.` : image ? "Explain what's in this image." : '');
   const pdfSection = pdf?.text ? `\n\n${formatPdfBlock(pdf)}` : '';
 
   finalParts.push({

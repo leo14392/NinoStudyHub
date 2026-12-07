@@ -658,7 +658,7 @@ export default function App() {
                     <Trash2 size={13} />
                   </button>
                 </summary>
-                <div className="mt-2 space-y-1.5 text-xs leading-relaxed [&_ol]:list-decimal [&_ol]:pl-4 [&_ul]:list-disc [&_ul]:pl-4">
+                <div className="mt-2 space-y-1.5 text-xs leading-relaxed [&_h2]:text-xs [&_h2]:font-bold [&_h2]:text-pink-600 dark:[&_h2]:text-pink-300 [&_h2]:pt-1 [&_h3]:text-xs [&_h3]:font-semibold [&_h3]:text-purple-700 dark:[&_h3]:text-purple-300 [&_h3]:pt-1 [&_ol]:list-decimal [&_ol]:pl-4 [&_ul]:list-disc [&_ul]:pl-4">
                   <ReactMarkdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]}>{normalizeMath(n.content)}</ReactMarkdown>
                 </div>
               </details>
@@ -1058,7 +1058,7 @@ export default function App() {
                       <NinoAvatar size="sm" onClick={() => playNinoVoice('hmph')} />
                       <div className="min-w-0 flex-1 space-y-2.5">
                         <div
-                          className={`text-sm md:text-base leading-6 md:leading-7 break-words space-y-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_ul]:list-disc [&_ul]:pl-5 [&_blockquote]:border-l-2 [&_blockquote]:border-purple-400 [&_blockquote]:pl-3 [&_code]:bg-slate-100/90 dark:[&_code]:bg-slate-800/90 [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:rounded [&_pre]:overflow-x-auto [&_pre]:bg-slate-100/90 dark:[&_pre]:bg-slate-800/90 [&_pre]:p-3 [&_pre]:rounded ${
+                          className={`text-sm md:text-base leading-6 md:leading-7 break-words space-y-2.5 [&_h2]:text-base md:[&_h2]:text-lg [&_h2]:font-bold [&_h2]:text-pink-600 dark:[&_h2]:text-pink-300 [&_h2]:pt-2 [&_h3]:text-sm md:[&_h3]:text-base [&_h3]:font-semibold [&_h3]:text-purple-700 dark:[&_h3]:text-purple-300 [&_h3]:pt-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_ol]:space-y-1 [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:space-y-1 [&_blockquote]:border-l-2 [&_blockquote]:border-purple-400 [&_blockquote]:pl-3 [&_code]:bg-slate-100/90 dark:[&_code]:bg-slate-800/90 [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:rounded [&_pre]:overflow-x-auto [&_pre]:bg-slate-100/90 dark:[&_pre]:bg-slate-800/90 [&_pre]:p-3 [&_pre]:rounded ${
                             m.isWarning
                               ? 'rounded-2xl border border-amber-300/90 dark:border-amber-500/40 bg-amber-50/90 dark:bg-amber-950/50 px-4 py-3 text-slate-900 dark:text-amber-100'
                               : resolvedBg
