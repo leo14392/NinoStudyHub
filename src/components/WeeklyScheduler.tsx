@@ -114,24 +114,74 @@ const SLOT_COLORS: { id: SlotColor; label: string; swatch: string; cellClass: st
 ];
 
 export const DEFAULT_WEEKLY_HOURS = [
-  '6 AM',
-  '7 AM',
-  '8 AM',
-  '9 AM',
-  '10 AM',
-  '11 AM',
-  '12 PM',
-  '1 PM',
-  '2 PM',
-  '3 PM',
-  '4 PM',
-  '5 PM',
-  '6 PM',
-  '7 PM',
-  '8 PM',
-  '9 PM',
-  '10 PM',
+  '6:00 am',
+  '6:30 am',
+  '7:00 am',
+  '7:30 am',
+  '8:00 am',
+  '8:30 am',
+  '9:00 am',
+  '9:30 am',
+  '10:00 am',
+  '10:30 am',
+  '11:00 am',
+  '11:30 am',
+  '12:00 pm',
+  '12:30 pm',
+  '1:00 pm',
+  '1:30 pm',
+  '2:00 pm',
+  '2:30 pm',
+  '3:00 pm',
+  '3:30 pm',
+  '4:00 pm',
+  '4:30 pm',
+  '5:00 pm',
+  '5:30 pm',
+  '6:00 pm',
+  '6:30 pm',
+  '7:00 pm',
+  '7:30 pm',
+  '8:00 pm',
+  '8:30 pm',
+  '9:00 pm',
+  '9:30 pm',
+  '10:00 pm',
 ];
+
+function parseTimeToMinutes(raw: string): number | null {
+  const s = raw.trim().toLowerCase();
+
+  // 12-hour format: "6:15 am", "6:15am", "6 am", "12:30 pm"
+  const m12 = s.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)$/);
+  if (m12) {
+    const h = Number(m12[1]);
+    const mins = m12[2] ? Number(m12[2]) : 0;
+    const isPm = m12[3].startsWith('p');
+    if (h < 1 || h > 12 || mins < 0 || mins > 59) return null;
+    const h24 = isPm ? (h === 12 ? 12 : h + 12) : (h === 12 ? 0 : h);
+    return h24 * 60 + mins;
+  }
+
+  // 24-hour format: "05:30", "14:15", "22:30"
+  const m24 = s.match(/^([01]?\d|2[0-3]):(\d{2})$/);
+  if (m24) {
+    const h24 = Number(m24[1]);
+    const mins = Number(m24[2]);
+    if (mins < 0 || mins > 59) return null;
+    return h24 * 60 + mins;
+  }
+
+  return null;
+}
+
+function formatMinutes(totalMinutes: number): string {
+  const h24 = Math.floor(totalMinutes / 60) % 24;
+  const mins = totalMinutes % 60;
+  const meridiem = h24 >= 12 ? 'pm' : 'am';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${h12}:${String(mins).padStart(2, '0')} ${meridiem}`;
+}
 
 export default function WeeklyScheduler({
   grid,
@@ -145,6 +195,7 @@ export default function WeeklyScheduler({
   const [draftText, setDraftText] = useState('');
   const [draftColor, setDraftColor] = useState<SlotColor>('pink');
   const [newHourInput, setNewHourInput] = useState('');
+  const [timeError, setTimeError] = useState<string | null>(null);
   const [addingHour, setAddingHour] = useState(false);
 
   const openEditor = (day: DayKey, dayLabel: string, hour: string) => {
@@ -179,10 +230,32 @@ export default function WeeklyScheduler({
   };
 
   const addHourRow = () => {
-    const label = newHourInput.trim();
-    if (!label || hours.includes(label)) return;
-    onChangeHours([...hours, label]);
+    const minutes = parseTimeToMinutes(newHourInput);
+    if (minutes === null) {
+      setTimeError('Enter a valid time like 6:15 am or 10:30 pm.');
+      return;
+    }
+
+    const formatted = formatMinutes(minutes);
+    const alreadyExists = hours.some((h) => {
+      const existingMins = parseTimeToMinutes(h);
+      return existingMins !== null ? existingMins === minutes : h.toLowerCase() === formatted;
+    });
+
+    if (alreadyExists) {
+      setTimeError(`${formatted} is already in your schedule.`);
+      return;
+    }
+
+    const nextHours = [...hours, formatted].sort((a, b) => {
+      const ma = parseTimeToMinutes(a) ?? Number.MAX_SAFE_INTEGER;
+      const mb = parseTimeToMinutes(b) ?? Number.MAX_SAFE_INTEGER;
+      return ma - mb;
+    });
+
+    onChangeHours(nextHours);
     setNewHourInput('');
+    setTimeError(null);
     setAddingHour(false);
   };
 
@@ -230,7 +303,7 @@ export default function WeeklyScheduler({
                 <Clock size={16} className="text-purple-500" />
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Click any slot to customize your week (6 AM – 10 PM). Don&apos;t make a schedule you won&apos;t follow!
+                Click any slot to customize your week (6:00 am – 10:00 pm, 30-min intervals).
               </p>
             </div>
           </div>
@@ -241,7 +314,10 @@ export default function WeeklyScheduler({
             </span>
             <button
               type="button"
-              onClick={() => setAddingHour((v) => !v)}
+              onClick={() => {
+                setAddingHour((v) => !v);
+                setTimeError(null);
+              }}
               className="inline-flex items-center gap-1 rounded-full border border-purple-200 dark:border-purple-500/30 bg-purple-50/80 dark:bg-purple-500/15 px-3 py-1.5 text-xs font-medium text-purple-700 dark:text-purple-300 hover:bg-purple-100 dark:hover:bg-purple-500/25 transition-colors"
             >
               <Plus size={13} />
@@ -273,40 +349,52 @@ export default function WeeklyScheduler({
         {addingHour && (
           <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-purple-200 dark:border-purple-500/30 bg-white/95 dark:bg-slate-950/90 px-4 py-2.5 text-xs">
             <Calendar size={14} className="text-purple-500" />
-            <span className="font-medium text-slate-700 dark:text-slate-200">New time row:</span>
+            <span className="font-medium text-slate-700 dark:text-slate-200">Custom time:</span>
             <input
               autoFocus
               value={newHourInput}
-              onChange={(e) => setNewHourInput(e.target.value)}
+              onChange={(e) => {
+                setNewHourInput(e.target.value);
+                if (timeError) setTimeError(null);
+              }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') addHourRow();
-                if (e.key === 'Escape') setAddingHour(false);
+                if (e.key === 'Escape') {
+                  setAddingHour(false);
+                  setTimeError(null);
+                }
               }}
-              placeholder="e.g., 11 PM or 5:30 AM"
-              className="rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent px-2.5 py-1 text-xs outline-none focus:border-pink-400"
+              placeholder="e.g., 5:30 am, 6:15 am, or 10:30 pm"
+              className="w-56 rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent px-2.5 py-1 text-xs outline-none focus:border-pink-400"
             />
             <button
               type="button"
               onClick={addHourRow}
               className="rounded-lg bg-pink-500 px-3 py-1 font-medium text-white hover:bg-pink-600 transition-colors"
             >
-              Add Row
+              Insert in Order
             </button>
             <button
               type="button"
-              onClick={() => setAddingHour(false)}
+              onClick={() => {
+                setAddingHour(false);
+                setTimeError(null);
+              }}
               className="rounded-lg px-2 py-1 text-slate-400 hover:text-slate-600"
             >
               Cancel
             </button>
+            {timeError && (
+              <span className="w-full sm:w-auto text-red-500 font-medium">{timeError}</span>
+            )}
           </div>
         )}
 
         <div className="overflow-x-auto rounded-2xl border border-pink-200/80 dark:border-slate-800 bg-white/95 dark:bg-slate-950/90 p-2 sm:p-3">
-          <table className="w-full min-w-[760px] border-separate border-spacing-1.5 table-fixed">
+          <table className="w-full min-w-[780px] border-separate border-spacing-1.5 table-fixed">
             <thead>
               <tr>
-                <th className="w-20 rounded-xl bg-teal-100/80 dark:bg-slate-800 py-2 text-[11px] font-semibold uppercase tracking-wider text-teal-900 dark:text-slate-300">
+                <th className="w-24 rounded-xl bg-teal-100/80 dark:bg-slate-800 py-2 text-[11px] font-semibold uppercase tracking-wider text-teal-900 dark:text-slate-300">
                   Time
                 </th>
                 {DAYS.map((day) => (
@@ -326,9 +414,9 @@ export default function WeeklyScheduler({
                   <tr key={hour} className="group/row">
                     <td className="relative align-middle">
                       <div
-                        className={`flex items-center justify-center rounded-xl py-2 px-1 text-xs font-semibold ${badgeTone}`}
+                        className={`flex items-center justify-center rounded-xl py-1.5 px-1.5 text-xs font-semibold tabular-nums ${badgeTone}`}
                       >
-                        <span>{hour}</span>
+                        <span className="whitespace-nowrap">{hour}</span>
                         {hours.length > 1 && (
                           <button
                             type="button"
@@ -355,9 +443,9 @@ export default function WeeklyScheduler({
                           <button
                             type="button"
                             onClick={() => openEditor(day.key, day.label, hour)}
-                            className={`group/cell w-full min-h-10 rounded-xl border px-2 py-1.5 text-left text-xs transition-all cursor-pointer flex items-center justify-between gap-1 ${
+                            className={`group/cell w-full min-h-9 rounded-xl border px-2 py-1.5 text-left text-xs transition-all cursor-pointer flex items-center justify-between gap-1 ${
                               colorStyle
-                                ? `\${colorStyle.cellClass} font-medium shadow-2xs hover:brightness-95`
+                                ? `${colorStyle.cellClass} font-medium shadow-2xs hover:brightness-95`
                                 : 'border-transparent bg-pink-50/60 dark:bg-slate-900/90 text-slate-400 hover:border-pink-300 dark:hover:border-pink-500/40 hover:bg-pink-50 dark:hover:bg-slate-800/80'
                             }`}
                           >

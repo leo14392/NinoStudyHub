@@ -147,7 +147,7 @@ export default function App() {
   const [notes, setNotes] = useLocalStorage<StudyNote[]>('notes', []);
   const [memory, setMemory] = useLocalStorage<string>('memory', '');
   const [weeklyGrid, setWeeklyGrid] = useLocalStorage<WeeklyGridData>('weeklySchedule', {});
-  const [weeklyHours, setWeeklyHours] = useLocalStorage<string[]>('weeklyHours_v2', DEFAULT_WEEKLY_HOURS);
+  const [weeklyHours, setWeeklyHours] = useLocalStorage<string[]>('weeklyHours_v3', DEFAULT_WEEKLY_HOURS);
   const [dark, setDark] = useLocalStorage<boolean>('dark', false);
   const [bgImage, setBgImage] = useLocalStorage<string | null>('bgImage', null);
   const [bgOpacity, setBgOpacity] = useLocalStorage<number>('bgOpacity', 0.35);
